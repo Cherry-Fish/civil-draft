@@ -50,6 +50,9 @@ class Conversation:
     case_summary: str = ""  # 지금까지 알게 된 사건 사실 정리
     draft: dict[str, str] = field(default_factory=dict)  # 섹션 이름 → 본문
     sources: dict[str, list[SearchResult]] = field(default_factory=dict)  # 섹션별 참고 자료
+    # 도우미가 제안한 새 본문(섹션 이름 → 글). 편집기 화면(propose_edits=True)에서만 쓴다.
+    # 사용자가 [반영]을 눌러야 draft로 옮겨진다(accept_proposal).
+    proposals: dict[str, str] = field(default_factory=dict)
 
 
 def new_conversation() -> Conversation:
@@ -93,8 +96,9 @@ def _parse_json(text: str) -> dict | None:
 
 def classify(conv: Conversation, user_input: str) -> Route:
     last_assistant = next((m["content"] for m in reversed(conv.messages) if m["role"] == "assistant"), "")
+    has_draft = any(conv.draft.values())  # 편집기에서 빈 섹션만 있는 경우는 초안이 없는 것으로 본다.
     user = (
-        f"초안 있음: {'예' if conv.draft else '아니오'}\n"
+        f"초안 있음: {'예' if has_draft else '아니오'}\n"
         f"도우미의 직전 말: {last_assistant[:300]}\n"
         f"사용자 메시지: {user_input}"
     )
@@ -105,9 +109,9 @@ def classify(conv: Conversation, user_input: str) -> Route:
     route = Route(intent, section, bool(data.get("has_new_facts")))
 
     # 상태에 맞지 않는 판단을 바로잡는다.
-    if route.intent == "revise" and not conv.draft:  # 고칠 초안이 아직 없다.
+    if route.intent == "revise" and not has_draft:  # 고칠 초안이 아직 없다.
         route.intent = "case" if route.has_new_facts else "question"
-    if route.intent == "case" and conv.draft and route.section:  # 초안이 있는데 새 사실 → 그 섹션 고치기
+    if route.intent == "case" and has_draft and route.section:  # 초안이 있는데 새 사실 → 그 섹션 고치기
         route.intent = "revise"
     return route
 
@@ -221,7 +225,7 @@ def _citation_warning(text: str) -> str:
     )
 
 
-def _make_draft(conv: Conversation, progress: Callable[[str], None]) -> dict:
+def _make_draft(conv: Conversation, progress: Callable[[str], None], propose: bool = False) -> dict:
     if not conv.case_summary:
         return {"role": "assistant", "content": "먼저 어떤 일이 있었는지 알려 주세요. 사건 내용을 바탕으로 초안을 만듭니다."}
     draft: dict[str, str] = {}
@@ -231,7 +235,18 @@ def _make_draft(conv: Conversation, progress: Callable[[str], None]) -> dict:
         text, results = generate_section(conv.case_summary, section, previous=draft)
         draft[section.name] = text
         sources[section.name] = results
-    conv.draft, conv.sources = draft, sources
+    conv.sources = sources
+
+    if propose and any(conv.draft.values()):
+        # 이미 문서가 있으면(사용자가 직접 고쳤을 수 있다) 덮어쓰지 않고 섹션별 수정안으로 둔다.
+        conv.proposals = {name: text for name, text in draft.items() if text != conv.draft.get(name)}
+        return {
+            "role": "assistant",
+            "content": "새 초안을 섹션별 **수정안**으로 문서에 표시했습니다. 반영할 섹션을 골라 주세요."
+            + _citation_warning(assemble(draft)),
+        }
+    conv.draft = draft
+    conv.proposals = {}
 
     text = "소장 초안을 만들었습니다."
     holes = _placeholders(assemble(draft))
@@ -241,21 +256,32 @@ def _make_draft(conv: Conversation, progress: Callable[[str], None]) -> dict:
     return {"role": "assistant", "content": text + _citation_warning(assemble(draft))}
 
 
-def _revise(conv: Conversation, section_name: str | None, instruction: str) -> dict:
+def _revise(conv: Conversation, section_name: str | None, instruction: str, propose: bool = False) -> dict:
     if section_name is None:
         return {"role": "assistant",
                 "content": f"어느 부분을 고칠까요? ({' / '.join(SECTION_NAMES)}) 섹션 이름을 넣어 다시 말씀해 주세요."}
     section = next(s for s in SECTIONS if s.name == section_name)
     results = retrieve(conv.case_summary, section)
     others = {name: text for name, text in conv.draft.items() if name != section_name}
+    # 아직 반영하지 않은 수정안이 있으면 그것을 이어서 고친다("더 짧게" 같은 연속 요청을 위해).
+    current = conv.proposals.get(section_name) or conv.draft.get(section_name, "")
     task = (
         f"아래 '현재 {section_name}'을 '수정 요청'에 맞게 고쳐 {section_name} 본문 전체를 다시 쓰세요. "
         "요청과 관계없는 부분은 그대로 두세요.\n\n"
-        f"# 현재 {section_name}\n{conv.draft.get(section_name, '')}\n\n# 수정 요청\n{instruction}"
+        f"# 현재 {section_name}\n{current}\n\n# 수정 요청\n{instruction}"
     )
     messages = build_messages(conv.case_summary, task, results, previous=others, system=DRAFT_SYSTEM)
-    conv.draft[section_name] = clean_section(chat(messages), section_name)
+    new_text = clean_section(chat(messages), section_name)
     conv.sources[section_name] = results
+
+    if propose:  # 편집기 화면: 바로 고치지 않고 수정안으로 둔다.
+        conv.proposals[section_name] = new_text
+        return {
+            "role": "assistant",
+            "content": f"**{section_name}** 수정안을 문서에 표시했습니다. 반영할지 골라 주세요."
+            + _citation_warning(new_text),
+        }
+    conv.draft[section_name] = new_text
     return {
         "role": "assistant",
         "content": f"**{_eul(section_name)}** 고쳤습니다. 다른 부분도 바꿔야 하면 말씀해 주세요."
@@ -305,10 +331,18 @@ def _answer(conv: Conversation, user_input: str) -> dict:
 
 
 # --- 4. 메시지 하나 처리 ---------------------------------------------------------------------
-def handle(conv: Conversation, user_input: str, on_progress: Callable[[str], None] | None = None) -> dict:
+def handle(
+    conv: Conversation,
+    user_input: str,
+    on_progress: Callable[[str], None] | None = None,
+    *,
+    propose_edits: bool = False,
+) -> dict:
     """사용자 메시지 하나를 처리하고 도우미의 답을 돌려준다. conv(대화 상태)는 그 자리에서 갱신된다.
 
     on_progress: 진행 상황을 알릴 함수(선택). 화면은 "청구원인 작성 중..." 같은 표시에 쓴다.
+    propose_edits: True면 초안을 바로 고치지 않고 conv.proposals에 수정안으로 둔다(편집기 화면).
+      False(기본)면 바로 고친다(Streamlit 화면, 터미널).
     """
     progress = on_progress or (lambda _msg: None)
 
@@ -322,10 +356,10 @@ def handle(conv: Conversation, user_input: str, on_progress: Callable[[str], Non
         missing = update_summary(conv, user_input)
 
     if route.intent == "draft":
-        reply = _make_draft(conv, progress)
+        reply = _make_draft(conv, progress, propose=propose_edits)
     elif route.intent == "revise":
         progress(f"{route.section or '초안'} 고치는 중...")
-        reply = _revise(conv, route.section, user_input)
+        reply = _revise(conv, route.section, user_input, propose=propose_edits)
     elif route.intent == "case":
         reply = _ask_missing(missing)
     else:
@@ -335,3 +369,25 @@ def handle(conv: Conversation, user_input: str, on_progress: Callable[[str], Non
     reply["intent"] = route.intent
     conv.messages.append(reply)
     return reply
+
+
+# --- 5. 문서 직접 편집과 수정안 (편집기 화면) -------------------------------------------------
+def edit_section(conv: Conversation, section_name: str, text: str) -> None:
+    """사용자가 문서에서 직접 고친 글을 초안에 반영한다. 이후 도우미는 이 글을 기준으로 답하고 고친다."""
+    if section_name not in SECTION_NAMES:
+        raise ValueError(f"없는 섹션입니다: {section_name}")
+    conv.draft[section_name] = text
+
+
+def accept_proposal(conv: Conversation, section_name: str) -> bool:
+    """수정안을 문서에 반영한다. 수정안이 없으면 False."""
+    text = conv.proposals.pop(section_name, None)
+    if text is None:
+        return False
+    conv.draft[section_name] = text
+    return True
+
+
+def reject_proposal(conv: Conversation, section_name: str) -> bool:
+    """수정안을 버린다. 수정안이 없으면 False."""
+    return conv.proposals.pop(section_name, None) is not None

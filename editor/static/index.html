@@ -1,0 +1,60 @@
+<!doctype html>
+<!--
+  문서 편집기 화면의 뼈대. 내용은 app.js가 서버에서 받아 채운다.
+  왼쪽: 소장 문서(섹션마다 직접 고칠 수 있음) / 오른쪽: 대화형 도우미
+-->
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>민사 소장 편집기</title>
+  <link rel="icon" href="data:,">  <!-- 아이콘 파일이 없다고 브라우저가 404를 남기지 않게 빈 아이콘 -->
+
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="toolbar">
+    <strong class="app-title">민사 소장 편집기</strong>
+    <span class="sep"></span>
+    <button id="font-down" title="글자 작게">가−</button>
+    <button id="font-up" title="글자 크게">가+</button>
+    <button id="line-height" title="줄 간격 바꾸기">줄 간격</button>
+    <span class="sep"></span>
+    <button id="print" title="인쇄 창에서 'PDF로 저장'을 고르면 PDF가 됩니다">인쇄·PDF</button>
+    <button id="download">내려받기 (.txt)</button>
+    <span class="spacer"></span>
+    <span id="save-status" class="muted"></span>
+    <button id="new-case">새 사건</button>
+  </header>
+
+  <main class="layout">
+    <section class="doc-pane" aria-label="소장 문서">
+      <article id="paper" class="paper">
+        <h1 class="paper-title">소&nbsp;&nbsp;&nbsp;&nbsp;장</h1>
+        <p id="empty-hint" class="hint">
+          오른쪽 대화창에 어떤 일이 있었는지 말씀해 주세요. 초안이 여기에 만들어지고, 각 칸을 직접 고칠 수도 있습니다.
+        </p>
+        <div id="sections"></div>
+      </article>
+    </section>
+
+    <aside class="chat-pane" aria-label="대화형 도우미">
+      <details id="summary-box" class="summary-box">
+        <summary>사건 정리</summary>
+        <div id="summary" class="summary"></div>
+      </details>
+      <div id="messages" class="messages"></div>
+      <div id="examples" class="examples"></div>
+      <form id="chat-form" class="chat-form">
+        <textarea id="chat-input" rows="2" placeholder="사건 내용, 요청, 질문을 입력하세요 (Enter 보내기, Shift+Enter 줄바꿈)"></textarea>
+        <button id="send" type="submit">보내기</button>
+      </form>
+    </aside>
+  </main>
+
+  <!-- 인쇄할 때만 보이는 영역. 인쇄 직전에 app.js가 문서 글을 채운다. -->
+  <div id="print-view"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

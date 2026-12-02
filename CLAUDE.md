@@ -63,6 +63,24 @@
 - 코드: `src/civil_draft/assistant.py`(대화 관리). 화면(Streamlit)과 터미널(`scripts/chat_01_assistant.py`)이 같은 코드를 쓴다. FastAPI로 옮길 때도 이 모듈을 그대로 쓴다.
 - '변환'은 **대화로 초안 고치기**를 뜻한다. 다른 문서(내용증명 등)나 파일 형식(docx/pdf)으로 바꾸기는 지금 범위가 아니다.
 
+### 화면은 두 가지 (2026-12-02 결정)
+
+| 화면 | 위치 | 주소 | 특징 |
+|---|---|---|---|
+| Streamlit (기존) | `src/civil_draft/streamlit_app.py` | localhost:8501 | 대화 중심. **그대로 두고 고치지 않는다** |
+| 문서 편집기 (새로) | `editor/` | localhost:8000 | 왼쪽 문서(섹션별 직접 편집), 오른쪽 대화. 한컴 웹오피스처럼 문서가 중심 |
+
+- 두 화면은 **같은 기능 코드**(`assistant.py`, `complaint.py`, `rag/`)를 쓴다. 기능을 고치면 두 화면에 모두 반영된다. 화면 코드만 따로다.
+- 편집기 구조: `editor/server.py`(FastAPI, API + 화면 파일 제공) ↔ `editor/static/`(HTML·JS·CSS, 빌드 도구·외부 라이브러리 없음)
+  - Streamlit은 입력할 때마다 파일 전체를 다시 실행해서 커서·편집 상태를 유지해야 하는 편집기에 맞지 않는다. 그래서 FastAPI + 일반 웹 화면으로 만든다. (계획의 'FastAPI 전환'을 이 편집기로 시작한다)
+- **문서의 기준은 서버의 초안(섹션별 글) 하나**다. 사용자가 직접 고치면 서버에 저장되고, 도우미도 그 최신 글을 보고 답한다.
+- **도우미의 수정은 바로 덮어쓰지 않고 '수정안'으로 보여 준다.** 사용자가 [반영]을 눌러야 적용된다(법률 문서는 모든 문장을 사용자가 확인해야 하므로). 초안이 이미 있을 때 새로 만들라고 해도 섹션별 수정안이 된다.
+  - `assistant.handle(..., propose_edits=True)`일 때만 그렇게 동작한다. Streamlit은 기본값(False)이라 전처럼 바로 고친다.
+- 문서 기능은 최소한만: 섹션별 편집(되돌리기는 Ctrl+Z), 글자 크기·줄 간격, 인쇄(PDF 저장), 텍스트 내려받기. 굵게 같은 서식은 넣지 않는다(소장은 서식 없는 글). Word(.docx) 저장은 이후. 한글(.hwp)은 공개 도구가 부족해 보류
+- 대화 상태는 서버 메모리에만 있다(서버를 끄면 사라짐). 저장·불러오기는 이후 과제
+- 서버는 `127.0.0.1`(이 PC)에서만 연다. 실행: `uv run python editor/server.py` → http://localhost:8000
+- **두 서버를 동시에 켜지 않는다.** 각각 임베딩 모델을 올려 이 PC(RAM 7.7GB)에서는 메모리가 부족하다. 하나씩 쓴다.
+
 ## 개발 환경 및 규칙
 
 - **환경**: Windows, VS Code, PowerShell
@@ -89,7 +107,8 @@
 - `data/archive/`: 더 이상 쓰지 않는 원본 문서 보관(검색 대상 아님). 예: 기억으로 쓴 옛 법령 발췌
 - `data/eval/`: 평가용 시험 문항(검색 대상 아님). `retrieval_set.json` → `scripts/eval_01_retrieval.py`로 채점
 - `src/civil_draft/complaint.py`: 소장 섹션 정의(섹션별 요청·검색 설정), 섹션 생성, 조립
-- `src/civil_draft/streamlit_app.py`: Streamlit 화면. 설정은 `.streamlit/config.toml`, 미리보기 실행 설정은 `.claude/launch.json`
+- `src/civil_draft/streamlit_app.py`: Streamlit 화면. 설정은 `.streamlit/config.toml`, 미리보기 실행 설정은 `.claude/launch.json`(streamlit·editor)
+- `editor/`: 문서 편집기 화면. `server.py`(FastAPI) + `static/`(index.html, app.js, style.css)
 - `output/`: 생성한 소장 초안 (Git 제외)
 - `src/civil_draft/rag/`: RAG 모듈 (`chunking.py` → `embedding.py` → `store.py` → `query.py`(질의 변환) → `search.py` → `prompt.py`)
   - 임베딩 모델은 Hugging Face 캐시(`C:\Users\<사용자>\.cache\huggingface\hub\`)에 **필요한 파일만** 받는다(`embedding.MODEL_FILES`, 약 2.3GB). 저장소 전체는 ONNX 사본까지 포함해 4.6GB다.
@@ -225,6 +244,13 @@
     - ① `CHAT_SYSTEM` 규칙: 조문은 참고 자료에 있는 것만 ② 질문 검색어는 이번 질문 + 사건 종류, 법령 5개 보장 ③ `unverified_citations()`가 답의 '법령명 제N조'를 법령 DB와 맞춰 보고, 없는 조문이면 한 번 다시 쓰게 한 뒤 그래도 남으면 ⚠ 경고
     - 결과: 조문 질문 2종 × 3회에서 최종 답에 DB에 없는 조문 0건
   - 남은 문제: "돈을 빌려줬는데 안 갚으면…" 질문에 민법 제598조(소비대차)가 법령 검색 5위 안에 들지 못한다(답이 틀리지는 않지만 핵심 조문이 빠짐) → 질의 변환으로 해결(아래)
+- [x] **문서 편집기 화면** (`editor/server.py`, `editor/static/`) — 설계는 위 '화면은 두 가지' 참고. 실행: `uv run python editor/server.py` → http://localhost:8000
+  - API: `POST /api/sessions`(새 대화), `GET /api/sessions/{id}`, `POST …/messages`(메시지 처리), `PUT …/sections/{이름}`(직접 고친 섹션 저장), `POST …/sections/{이름}/accept|reject`(수정안 반영·취소)
+  - 화면: 왼쪽 종이 모양 문서(섹션마다 글 상자, 고치면 0.8초 뒤 자동 저장), 오른쪽 대화(사건 정리 접기, 근거 자료, 예시 버튼). 툴바: 글자 크기·줄 간격·인쇄(PDF)·텍스트 내려받기·새 사건
+  - 수정안은 줄 단위 비교(LCS)로 '지운 줄(빨강 취소선) / 더한 줄(초록)'을 표시하고 [반영]/[취소]
+  - 메시지를 보내기 전에 저장 대기 중인 편집을 먼저 저장하고, 처리하는 동안 문서를 잠근다(도우미 결과와 엇갈리지 않게)
+  - 시험: API 시나리오 16개 통과(초안 → 직접 편집 → 수정안 반영 → 수정안 취소 → 초안 다시 만들기는 수정안으로만(직접 고친 글 보존) → 질문 → 오류 처리). 브라우저에서 초안 생성·수정안 표시·반영·직접 편집 자동 저장 확인. Streamlit 쪽(바로 고치기) 6턴 대화도 그대로 동작
+  - 아직 없는 것: 대화·문서 저장과 불러오기(서버를 끄면 사라짐), Word(.docx) 내려받기, 진행 상황 실시간 표시(지금은 '생각 중…'만)
 - [ ] 데이터 확충 (실제 법령 원문, 공식 소장 양식, 판례) 및 품질 평가
   - [x] 법령 공식 원문 (위 '판례 수집' 아래 참고)
   - [x] 판례: 쟁점 단위 청킹 → 검색어 전략(필터) → 7건 추가 수집. 벡터 DB 106개(법령 11 · 서식 13 · 판례 82), 자동 검사 13개 통과

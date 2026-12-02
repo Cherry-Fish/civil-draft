@@ -6,6 +6,12 @@
       "runtimeExecutable": "uv",
       "runtimeArgs": ["run", "streamlit", "run", "src/civil_draft/streamlit_app.py"],
       "port": 8501
+    },
+    {
+      "name": "editor",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "python", "editor/server.py"],
+      "port": 8000
     }
   ]
 }
