@@ -113,7 +113,9 @@
 - [x] Visual C++ 재배포 패키지 설치 → torch 로드 확인 (CPU 전용, CUDA 없음)
   - 설치 직후 첫 import는 Windows Defender 검사 때문에 수 분이 걸릴 수 있다. 그 뒤로는 약 25초면 전부 불러온다.
 - [x] Git 설치 및 `git init` (`main` 브랜치). 첫 커밋 `406796a`(2026-12-02)
-  - 전역 `user.name`/`user.email`이 아직 없어 커밋할 때만 `git -c user.name=… -c user.email=…`로 작성자를 지정했다. 설정하면 이 방법은 필요 없다.
+  - 전역 `user.name`/`user.email` 설정 완료. 이후 커밋은 그대로 `git commit`으로 한다.
+  - 첫 커밋 `406796a`만 설정 전이라 커밋할 때 `git -c`로 지정한 작성자 정보가 남아 있다.
+  - 원격 저장소(GitHub 등)는 아직 연결하지 않았다.
 - [ ] RAG 검색 실습: 문서 → 청킹 → 임베딩 → Chroma 저장 → 검색
   - [x] 가상 샘플 문서 5개 (`data/raw/`)
   - [x] 청킹 (`chunking.py`, `scripts/rag_01_chunk.py`) — 26개 청크(판례 추가 후 59개), `##` 단위 + 500자 초과 시 50자 겹쳐 자르기
