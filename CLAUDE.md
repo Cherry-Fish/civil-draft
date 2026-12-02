@@ -101,6 +101,9 @@
 - CPU: i5-11400, RAM: 7.7GB, C: 드라이브 여유 공간 약 400GB
 - GPU: GeForce GT 1030 (2GB) → BGE-M3 임베딩은 **CPU로 실행**한다.
 - RAM이 넉넉하지 않다. 임베딩 모델(약 2.3GB)을 올릴 때는 다른 무거운 프로그램을 닫는다.
+  - Streamlit 서버는 화면만 열어도 커밋 메모리 약 1.5GB, 초안을 한 번 만들면(모델 적재) 약 3.7GB를 쓴다.
+  - 카카오톡·Discord는 창을 닫아도 트레이에서 계속 실행된다(각 약 0.9GB). 트레이 아이콘 → 오른쪽 클릭 → 종료.
+  - Claude가 띄운 미리보기 서버는 세션이 새로 시작되면 꺼진다. 다시 켜려면 `uv run streamlit run src/civil_draft/streamlit_app.py`.
 - PDF 처리는 `import fitz` 대신 **`import pymupdf`**로 쓴다. `fitz`라는 이름은 곧 사라질 예정이다.
 - 본격적인 GPU 작업은 Jetson Thor 서버에서 한다.
 
