@@ -112,9 +112,9 @@
 - [x] `.gitignore`, `.env.example` 작성
 - [x] Visual C++ 재배포 패키지 설치 → torch 로드 확인 (CPU 전용, CUDA 없음)
   - 설치 직후 첫 import는 Windows Defender 검사 때문에 수 분이 걸릴 수 있다. 그 뒤로는 약 25초면 전부 불러온다.
-- [x] Git 설치 및 `git init` (`main` 브랜치). 첫 커밋 `406796a`(2026-12-02)
-  - 전역 `user.name`/`user.email` 설정 완료. 이후 커밋은 그대로 `git commit`으로 한다.
-  - 첫 커밋 `406796a`만 설정 전이라 커밋할 때 `git -c`로 지정한 작성자 정보가 남아 있다.
+- [x] Git 설치 및 `git init` (`main` 브랜치). 첫 커밋 2026-12-02
+  - 전역 `user.name`/`user.email` 설정 완료. 커밋은 그대로 `git commit`으로 한다.
+  - 설정 전에 만든 커밋들도 작성자를 새 설정으로 다시 썼다(원격에 올리기 전이라 가능했다).
   - 원격 저장소(GitHub 등)는 아직 연결하지 않았다.
 - [ ] RAG 검색 실습: 문서 → 청킹 → 임베딩 → Chroma 저장 → 검색
   - [x] 가상 샘플 문서 5개 (`data/raw/`)
