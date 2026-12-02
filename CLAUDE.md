@@ -115,7 +115,8 @@
 - [x] Git 설치 및 `git init` (`main` 브랜치). 첫 커밋 2026-12-02
   - 전역 `user.name`/`user.email` 설정 완료. 커밋은 그대로 `git commit`으로 한다.
   - 설정 전에 만든 커밋들도 작성자를 새 설정으로 다시 썼다(원격에 올리기 전이라 가능했다).
-  - 원격 저장소(GitHub 등)는 아직 연결하지 않았다.
+  - 원격 저장소: GitHub `blue3974/civil-draft`(비공개). HTTPS 주소 + Git 자격 증명 관리자(처음 한 번 브라우저 로그인). `git push`로 올린다.
+    - 이 PC에는 SSH 키가 없다. SSH 주소(`git@github.com:…`)를 쓰려면 키를 만들어 GitHub에 등록해야 한다.
 - [ ] RAG 검색 실습: 문서 → 청킹 → 임베딩 → Chroma 저장 → 검색
   - [x] 가상 샘플 문서 5개 (`data/raw/`)
   - [x] 청킹 (`chunking.py`, `scripts/rag_01_chunk.py`) — 26개 청크(판례 추가 후 59개), `##` 단위 + 500자 초과 시 50자 겹쳐 자르기
