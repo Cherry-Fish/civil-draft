@@ -1,0 +1,13 @@
+# Streamlit 설정 (비밀값 없음, Git에 포함)
+
+[server]
+# 이 PC에서만 열리게 한다. 기본값은 같은 와이파이의 다른 기기에서도 열 수 있다.
+# (Jetson 서버로 옮길 때 접속 범위를 다시 정한다)
+address = "localhost"
+port = 8501
+# 실행할 때 브라우저를 자동으로 열거나 이메일 입력을 묻지 않는다.
+headless = true
+
+[browser]
+# 사용 통계를 Streamlit 쪽으로 보내지 않는다. (Chroma 통계를 끈 것과 같은 이유)
+gatherUsageStats = false
