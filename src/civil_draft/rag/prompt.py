@@ -42,6 +42,10 @@ CHAT_SYSTEM = (
     _ROLE
     + "- 소장 항목을 요청받으면 법원 제출 문서의 문체로 작성하고, 질문에는 간결하게 답하세요.\n"
     + "- 질문에 답할 때는 근거가 된 참고 자료를 [자료 n]처럼 밝히세요. 소장 문안 안에는 자료 번호를 넣지 마세요.\n"
+    # 실제로 '민법 제464조(지연의 책임)', '민법 제453조(대여)'처럼 없는 조문을 지어낸 적이 있다(이행지체는 제387조,
+    # 소비대차는 제598조). 법률 도구에서 틀린 조문은 가장 위험한 오류라서 따로 규칙을 둔다.
+    + "- 법령의 조문 번호와 내용은 '참고 자료'에 있는 것만 쓰세요. 참고 자료에 없는 조문은 추측하지 말고 "
+    "'참고 자료에서 확인되지 않는다'고 말하세요.\n"
     + _RAG_RULES
 )
 
@@ -86,14 +90,26 @@ def build_messages(
     ]
 
 
-def build_chat_messages(history: list[dict], user_input: str, results: list[SearchResult]) -> list[dict]:
+def build_chat_messages(
+    history: list[dict],
+    user_input: str,
+    results: list[SearchResult],
+    *,
+    context: dict[str, str] | None = None,
+) -> list[dict]:
     """대화용 메시지 목록을 만든다.
 
     history: 지금까지의 대화(user/assistant). 참고 자료 없이 원래 주고받은 말만 들어 있다.
     참고 자료는 '이번 메시지'에만 붙인다. 지난 자료까지 매번 다시 보내면 대화가 길어질수록
     메시지가 불어나고, 지난 질문용 자료가 이번 답을 흐릴 수 있기 때문이다.
+    context: {제목: 내용}. 예) {"현재 사건 정리": ..., "현재 초안": ...}
+      "청구취지에 왜 12%가 있어?"처럼 지금 초안에 대해 묻는 질문에 답하려면 초안을 함께 보여 줘야 한다.
     """
-    content = user_input
+    parts = []
     if results:
-        content = f"# 참고 자료\n{format_context(results)}\n\n# 사용자 메시지\n{user_input}"
+        parts.append(f"# 참고 자료\n{format_context(results)}")
+    for title, text in (context or {}).items():
+        if text:
+            parts.append(f"# {title}\n{text}")
+    content = "\n\n".join(parts + [f"# 사용자 메시지\n{user_input}"]) if parts else user_input
     return [{"role": "system", "content": CHAT_SYSTEM}, *history, {"role": "user", "content": content}]
