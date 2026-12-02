@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from civil_draft.llm import chat
 from civil_draft.rag.prompt import DRAFT_SYSTEM, build_messages
+from civil_draft.rag.query import legal_terms
 from civil_draft.rag.search import SearchResult, search
 
 
@@ -72,8 +73,19 @@ def retrieve(case: str, section: Section) -> list[SearchResult]:
     results = []
     for part in section.form_parts:
         results += search(case, k=1, doc_type="forms", section=part)
-    query = f"{case}\n{section.query_hint}" if section.query_with_case else section.query_hint
+    # 질의 변환: 사건 설명("주먹으로 때려…")에서 법률 용어("불법행위, 위자료…")를 뽑는다.
+    # 같은 사건이면 섹션이 달라도 용어는 한 번만 뽑는다(legal_terms가 결과를 기억해 둔다).
+    terms = legal_terms(case) if section.query_with_case else ""
     for doc_type, k in section.sources:
+        if not section.query_with_case:
+            query = section.query_hint
+        elif doc_type == "laws" and terms:
+            # 법령은 법률 용어만으로 찾는다. 조문은 법률 용어로 쓰여 있어서, 사건 설명(일상어)을 섞으면 오히려 흐려진다.
+            # (평가에서 확인: 폭행 사건의 제750조가 '사건+용어'로는 5위, '용어'만으로는 1위)
+            query = f"{terms}\n{section.query_hint}"
+        else:
+            # 판례는 사실관계도 비교해야 하므로 사건 설명 + 용어로 찾는다.
+            query = "\n".join(p for p in [case, terms, section.query_hint] if p)
         results += search(query, k=k, doc_type=doc_type)
     return results
 

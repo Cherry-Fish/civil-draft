@@ -23,6 +23,7 @@ from typing import Callable
 from civil_draft.complaint import SECTIONS, assemble, clean_section, generate_section, retrieve
 from civil_draft.llm import chat
 from civil_draft.rag.prompt import DRAFT_SYSTEM, build_chat_messages, build_messages
+from civil_draft.rag.query import legal_terms
 from civil_draft.rag.search import SearchResult, search
 from civil_draft.rag.store import get_collection
 
@@ -263,16 +264,28 @@ def _revise(conv: Conversation, section_name: str | None, instruction: str) -> d
     }
 
 
-def _answer(conv: Conversation, user_input: str) -> dict:
-    # 검색어: 이번 질문 + 사건 종류. 예전처럼 최근 메시지 여러 개를 합쳤더니, 앞서 말한 주소 같은 사실이 섞여
-    # 정작 질문과 관계있는 법령이 밀려났다. 이전 대화 맥락은 아래 history로 LLM에게 따로 전달된다.
-    case_type = conv.case_summary.splitlines()[0] if conv.case_summary else ""
-    query = f"{user_input}\n{case_type}"
-    # 법령은 따로 5개를 보장한다. 법률 질문에 맞는 조문 원문이 없으면 모델이 기억으로 조문을 지어낸다.
-    # (3개일 때 "돈을 빌려줬는데 안 갚으면…"에 제598조(소비대차)가 빠지자 '제464조(소비대차)'를 지어냈다.)
-    results = search(query, k=3)
+def question_sources(question: str, case_summary: str = "") -> list[SearchResult]:
+    """질문에 답할 때 쓸 참고 자료를 찾는다. 평가 스크립트(eval_01_retrieval.py)도 이 함수를 그대로 쓴다.
+
+    검색어: 이번 질문 + 사건 종류. 예전처럼 최근 메시지 여러 개를 합쳤더니, 앞서 말한 주소 같은 사실이 섞여
+    정작 질문과 관계있는 법령이 밀려났다. 이전 대화 맥락은 history로 LLM에게 따로 전달된다.
+    """
+    case_type = case_summary.splitlines()[0] if case_summary else ""
+    query = f"{question}\n{case_type}".strip()
+    # 질의 변환: "빌려줬는데"처럼 일상어로 물어도 '소비대차' 같은 법률 용어로 조문을 찾을 수 있게 용어를 뽑는다.
+    terms = legal_terms(query)
+    # 서식·판례 등 전체 검색: 원래 말 + 용어
+    results = search(f"{query}\n{terms}" if terms else query, k=3)
     seen = {r.id for r in results}
-    results += [r for r in search(query, k=5, doc_type="laws") if r.id not in seen]
+    # 법령은 따로 5개를 보장하고, 법률 용어만으로 찾는다(일상어를 섞으면 조문 검색이 흐려진다).
+    # 법률 질문에 맞는 조문 원문이 없으면 모델이 기억으로 조문을 지어낸다.
+    # (3개일 때 "돈을 빌려줬는데 안 갚으면…"에 제598조(소비대차)가 빠지자 '제464조(소비대차)'를 지어냈다.)
+    law_query = terms or query
+    return results + [r for r in search(law_query, k=5, doc_type="laws") if r.id not in seen]
+
+
+def _answer(conv: Conversation, user_input: str) -> dict:
+    results = question_sources(user_input, conv.case_summary)
     # 이전 대화는 최근 6개만 보낸다. 길어질수록 느려지고, 오래된 말은 답에 별 도움이 되지 않는다.
     history = [{"role": m["role"], "content": m["content"]} for m in conv.messages[:-1]][-6:]
     context = {"현재 사건 정리": conv.case_summary, "현재 초안": assemble(conv.draft) if conv.draft else ""}
