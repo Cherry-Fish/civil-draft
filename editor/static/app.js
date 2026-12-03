@@ -391,10 +391,32 @@ function setupZoom() {
   }, { passive: false });
 }
 
+// --- 화면 모드 (밝게/어둡게) ---------------------------------------------------------------------
+// <html data-theme="light|dark">로 정하고, 색은 style.css의 변수가 바꾼다. '자동'이면 속성을 지워 윈도우 설정을 따른다.
+// 페이지를 열 때의 첫 적용은 index.html 머리의 작은 스크립트가 한다(흰 화면이 번쩍이지 않게).
+const THEMES = [["auto", "자동"], ["light", "밝게"], ["dark", "어둡게"]];
+
+function applyTheme(theme) {
+  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  else delete document.documentElement.dataset.theme;
+}
+
+function setupTheme() {
+  const select = $("theme");
+  for (const [value, label] of THEMES) select.append(el("option", { value }, label));
+  const saved = storeGet("theme");
+  select.value = saved === "light" || saved === "dark" ? saved : "auto";
+  select.addEventListener("change", () => {
+    storeSet("theme", select.value);
+    applyTheme(select.value);
+  });
+}
+
 function setupToolbar() {
   setupDocStyle();
   setupUndo();
   setupZoom();
+  setupTheme();
   $("print").addEventListener("click", () => {
     $("print-view").textContent = documentText();
     window.print();
