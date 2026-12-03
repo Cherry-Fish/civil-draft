@@ -114,7 +114,7 @@
 
 ## 개발 환경 및 규칙
 
-- **환경**: Windows, VS Code, PowerShell
+- **환경**: Windows PC(VS Code, PowerShell)가 주 작업 PC. 맥북에서도 작업한다(아래 '여러 PC에서 작업')
 - **Python**: 3.12
 - **패키지 관리**: uv — `pip install` 대신 `uv add <패키지>` 사용, 실행은 `uv run <명령>`
 - **프레임워크**: 처음에는 LangChain / LlamaIndex 같은 프레임워크 없이 직접 구현해서 구조를 이해한다.
@@ -122,7 +122,7 @@
   - `.gitignore`에 `.env`, `.venv`를 반드시 포함한다.
   - 필요한 키 목록은 값 없이 `.env.example`에 적어 둔다.
 - **데이터**: 개발 중에는 실제 개인정보 대신 **가상의 사건 데이터**를 사용한다.
-- **PowerShell 5.1 주의**: `uv run python -c "..."`처럼 따옴표가 든 코드를 직접 넘기면 따옴표가 깨진다. 짧은 코드도 `.py` 파일로 만들어 실행한다.
+- **PowerShell 5.1 주의**(Windows PC): `uv run python -c "..."`처럼 따옴표가 든 코드를 직접 넘기면 따옴표가 깨진다. 짧은 코드도 `.py` 파일로 만들어 실행한다.
 
 ## 프로젝트 구조
 
@@ -166,7 +166,21 @@
     - Claude가 테스트할 때는 실제 API 대신 가짜 응답(httpx.get 교체)을 쓴다.
 - `scripts/`: 단계별 실습 스크립트 (`rag_01_chunk.py` …). 실행은 `uv run python scripts/<파일>`
 
-## 로컬 PC 환경 메모
+## 여러 PC에서 작업 (2026-12-03 결정: 맥북에서도 작업)
+
+- GitHub(`blue3974/civil-draft`)로 주고받는다. 시작 전에 `git pull`, 끝나면 커밋하고 `git push`. 올리지 않은 채로 두 PC에서 같은 파일을 고치지 않는다(충돌).
+- PC마다 따로 만드는 것(Git에 없음)
+  - `.env`: `.env.example`을 복사해 키를 **손으로 입력**한다. Git이나 채팅으로 옮기지 않는다.
+  - `.venv`: `uv sync`(Python 3.12도 uv가 받음)
+  - 임베딩 모델 캐시: 처음 쓸 때 자동으로 내려받음(약 2.3GB)
+  - `chroma_db/`: `scripts/rag_03_store.py`. `data/raw/`가 바뀐 것을 받았으면 다시 실행한다.
+- 맥북 조건: **Apple Silicon + macOS 14 이상**. `uv.lock`의 torch 2.15는 맥용 파일이 `macosx_14_0_arm64`뿐이라 인텔 맥에서는 설치되지 않는다.
+- 맥북 준비 순서: Homebrew → `brew install git gh uv` → `gh auth login` → `gh repo clone blue3974/civil-draft` → `uv sync` → `.env` 작성 → `rag_03_store.py` → `llm_00_models.py`(학교 API 연결 확인) → `eval_01_retrieval.py`(34/34면 정상)
+- 맥에서는 셸이 zsh다. 위 PowerShell 주의와 아래 '로컬 PC 환경 메모'는 Windows PC 기준이다.
+- 아직 확인하지 않은 것: 맥에서의 실제 실행, 임베딩 장치 `mps`(M 칩 GPU, 우선 `cpu`로 쓴다), 학교 LLM API가 학교 밖에서 열리는지. 법령 API는 다시 수집할 때만 필요하다(원문은 `data/raw/`에 있음).
+- Claude의 메모리는 PC마다 따로다. 프로젝트의 기준은 이 문서가 맡는다.
+
+## 로컬 PC 환경 메모 (Windows PC)
 
 - CPU: i5-11400, RAM: 7.7GB, C: 드라이브 여유 공간 약 400GB
 - GPU: GeForce GT 1030 (2GB) → BGE-M3 임베딩은 **CPU로 실행**한다.
