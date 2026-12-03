@@ -166,8 +166,21 @@ def post_reject(sid: str, name: str) -> dict:
     return _state(sid, conv)
 
 
+class NoCacheStaticFiles(StaticFiles):
+    """화면 파일을 고친 뒤 새로고침하면 바로 반영되도록, 브라우저가 매번 서버에 '바뀌었나' 확인하게 한다.
+
+    이게 없으면 브라우저가 예전 style.css·app.js를 그대로 써서 고친 화면이 안 보이는 일이 생긴다(실제로 겪음).
+    바뀌지 않았으면 서버는 '304 그대로'만 답하므로 느려지지 않는다.
+    """
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 # 화면 파일. API 경로들보다 '나중에' 붙여야 /api/... 요청이 화면 파일 쪽으로 가지 않는다.
-app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+app.mount("/", NoCacheStaticFiles(directory=STATIC_DIR, html=True), name="static")
 
 
 if __name__ == "__main__":

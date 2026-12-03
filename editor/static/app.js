@@ -2,7 +2,8 @@
    서버(editor/server.py)의 API를 부르고, 돌려받은 상태(state)로 화면을 다시 그린다.
    - 문서: 섹션마다 글 상자(textarea). 고치면 0.8초 뒤 서버에 저장한다.
    - 대화: 보내면 서버가 처리(사건 정리·초안·수정안·답변)하고 새 상태를 돌려준다.
-   - 수정안: 도우미가 고친 글은 바뀐 줄을 표시해 보여 주고, 사용자가 [반영]/[취소]를 고른다. */
+   - 수정안: 도우미가 고친 글은 바뀐 줄을 표시해 보여 주고, 사용자가 [반영]/[취소]를 고른다.
+   - 작성 도구는 한글 오피스를 따른다: 되돌리기·다시 실행, 글꼴·크기(pt)·줄 간격(%), 아래 상태 표시줄의 쪽 배율. */
 
 const API = "/api/sessions";
 const EXAMPLES = [
@@ -13,13 +14,27 @@ const EXAMPLES = [
    "피고는 2025. 6. 20. \"7월 10일까지 꼭 갚겠다\"는 문자메시지를 보냈지만 갚지 않고 있습니다. " +
    "이자 약정은 없고 둘 다 개인입니다. 피고의 주소와 생년월일은 모릅니다. 소장 초안 만들어 주세요."],
 ];
-const LINE_HEIGHTS = [1.6, 1.8, 2.0];
+// 글꼴: 화면에 보이는 이름 → CSS 글꼴 목록(앞의 것이 없으면 뒤의 것을 쓴다). 모두 윈도우에 기본으로 있는 글꼴.
+const FONT_FAMILIES = {
+  "바탕": '"Batang", "바탕", "Noto Serif KR", serif',
+  "돋움": '"Dotum", "돋움", sans-serif',
+  "굴림": '"Gulim", "굴림", sans-serif',
+  "맑은 고딕": '"Malgun Gothic", "맑은 고딕", sans-serif',
+};
+const FONT_SIZES = [10, 11, 12, 13, 14, 16];   // pt (한글 오피스처럼 포인트 단위)
+const LINE_HEIGHTS = [130, 160, 180, 200];      // % (한글 오피스처럼 퍼센트 단위, 기본 160%)
+const DEFAULT_STYLE = { family: "바탕", size: 12, line: 160 };
 
-let sid = null;                 // 세션 ID. 브라우저에 저장해 두면 새로고침해도 같은 대화를 이어 간다.
+// 쪽 배율
+const PAPER_PX = 793.7;           // A4 폭 210mm를 화면 픽셀로 바꾼 값(96dpi). '폭 맞춤' 배율 계산에 쓴다.
+const ZOOM_MIN = 50, ZOOM_MAX = 200, ZOOM_STEP = 10;  // %
+
+let sid = null;                // 세션 ID. 브라우저에 저장해 두면 새로고침해도 같은 대화를 이어 간다.
 let busy = false;               // 도우미가 메시지를 처리하는 중인지
 let sectionNames = [];          // 서버가 알려 준 섹션 순서
 const sectionEls = {};          // 섹션 이름 → {wrap, text, proposal, sources}
 const saveTimers = {};          // 섹션 이름 → 저장 예약(0.8초 뒤)
+let lastFocused = null;         // 마지막으로 편집한 글 상자. 되돌리기·다시 실행 단추가 이 칸에 적용된다.
 
 const $ = (id) => document.getElementById(id);
 
@@ -99,7 +114,12 @@ function setStatus(text) { $("save-status").textContent = text; }
 function ensureSection(name) {
   if (sectionEls[name]) return sectionEls[name];
   const text = el("textarea", { class: "section-text", rows: "1", placeholder: `(${name} — 비어 있음)` });
-  text.addEventListener("input", () => { autosize(text); scheduleSave(name); });
+  text.addEventListener("input", () => { autosize(text); scheduleSave(name); updateCount(); });
+  // 상태 표시줄에 지금 편집 중인 섹션을 보여 주고, 되돌리기 단추가 쓸 칸을 기억한다.
+  text.addEventListener("focus", () => {
+    lastFocused = text;
+    $("status-section").textContent = `편집 중: ${name}`;
+  });
   const proposal = el("div", { class: "proposal" });
   const sources = el("details", { class: "sources" });
   proposal.hidden = true;
@@ -146,6 +166,7 @@ function renderSections(sections, force = false) {
   }
   const empty = sections.every((s) => !s.text && !s.proposal);
   $("empty-hint").hidden = !empty;
+  updateCount();
 }
 
 function renderProposal(box, sec) {
@@ -255,7 +276,7 @@ async function send(text) {
   }
 }
 
-// --- 툴바 ------------------------------------------------------------------------------------
+// --- 서식 도구 모음 ----------------------------------------------------------------------------
 function documentText() {
   // 파이썬 complaint.assemble()과 같은 모양: 제목, 그리고 섹션 이름 + 본문
   const parts = ["소    장", ""];
@@ -263,30 +284,117 @@ function documentText() {
   return parts.join("\n").trimEnd() + "\n";
 }
 
-function applyDocStyle() {
-  const font = Number(storeGet("docFont") || 15);
-  const line = Number(storeGet("docLine") || 1.8);
-  document.documentElement.style.setProperty("--doc-font", `${font}px`);
-  document.documentElement.style.setProperty("--doc-line", String(line));
-  $("line-height").textContent = `줄 간격 ${line}`;
-  for (const name of sectionNames) autosize(sectionEls[name].text);
+// 글꼴·크기·줄 간격: 저장해 둔 값을 읽어(목록에 없는 값이면 기본값) 문서에 적용한다.
+function docStyle() {
+  const family = storeGet("docFamily");
+  const size = Number(storeGet("docSizePt"));
+  const line = Number(storeGet("docLinePct"));
+  return {
+    family: family in FONT_FAMILIES ? family : DEFAULT_STYLE.family,
+    size: FONT_SIZES.includes(size) ? size : DEFAULT_STYLE.size,
+    line: LINE_HEIGHTS.includes(line) ? line : DEFAULT_STYLE.line,
+  };
 }
 
-function changeFont(delta) {
-  const font = Math.min(20, Math.max(12, Number(storeGet("docFont") || 15) + delta));
-  storeSet("docFont", String(font));
-  applyDocStyle();
+function applyDocStyle() {
+  const s = docStyle();
+  const root = document.documentElement.style;
+  root.setProperty("--doc-font-family", FONT_FAMILIES[s.family]);
+  root.setProperty("--doc-font", `${s.size}pt`);
+  root.setProperty("--doc-line", `${s.line}%`);
+  $("font-family").value = s.family;
+  $("font-size").value = String(s.size);
+  $("line-height").value = String(s.line);
+  autosizeAll();  // 글자 크기·줄 간격이 바뀌면 글 상자에 필요한 높이도 바뀐다.
+}
+
+function setupDocStyle() {
+  const fill = (select, values, label) => {
+    for (const v of values) select.append(el("option", { value: String(v) }, label(v)));
+  };
+  fill($("font-family"), Object.keys(FONT_FAMILIES), (v) => v);
+  fill($("font-size"), FONT_SIZES, (v) => `${v}pt`);
+  fill($("line-height"), LINE_HEIGHTS, (v) => `줄 간격 ${v}%`);
+  $("font-family").addEventListener("change", (e) => { storeSet("docFamily", e.target.value); applyDocStyle(); });
+  $("font-size").addEventListener("change", (e) => { storeSet("docSizePt", e.target.value); applyDocStyle(); });
+  $("line-height").addEventListener("change", (e) => { storeSet("docLinePct", e.target.value); applyDocStyle(); });
+}
+
+// 되돌리기·다시 실행: 마지막으로 편집한 글 상자의 기록을 쓴다(Ctrl+Z / Ctrl+Y와 같다).
+function setupUndo() {
+  for (const [id, command] of [["undo", "undo"], ["redo", "redo"]]) {
+    const button = $(id);
+    // 단추를 눌러도 글 상자의 커서(초점)를 빼앗지 않게 한다.
+    button.addEventListener("mousedown", (e) => e.preventDefault());
+    button.addEventListener("click", () => {
+      if (!lastFocused || lastFocused.readOnly) return;
+      lastFocused.focus();
+      // execCommand는 오래된 방식이지만, 브라우저가 글 상자마다 쌓아 둔 되돌리기 기록을 쓰는 유일한 방법이다.
+      document.execCommand(command);
+    });
+  }
+}
+
+function updateCount() {
+  const count = sectionNames.reduce((sum, name) => sum + sectionEls[name].text.value.length, 0);
+  $("status-count").textContent = `글자 수 ${count.toLocaleString("ko-KR")}`;
+}
+
+// --- 쪽 배율 (상태 표시줄) ---------------------------------------------------------------------
+// 저장 값: "fit"(폭 맞춤) 또는 숫자(%). 폭 맞춤이면 문서 칸 폭이 바뀔 때마다(막대를 끌거나 창 크기를 바꿀 때) 다시 계산한다.
+function zoomSetting() {
+  const saved = storeGet("paperZoom");
+  if (!saved || saved === "fit") return "fit";
+  const pct = Number(saved);
+  return pct >= ZOOM_MIN && pct <= ZOOM_MAX ? pct : "fit";
+}
+
+function fitZoom() {
+  const scroll = $("doc-scroll");
+  const style = getComputedStyle(scroll);
+  const available = scroll.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.floor((available / PAPER_PX) * 100)));
+}
+
+function applyZoom() {
+  const setting = zoomSetting();
+  const pct = setting === "fit" ? fitZoom() : setting;
+  // CSS zoom: 쪽 전체를 확대·축소한다. 글이 줄바꿈되는 위치는 그대로라 글 상자 높이를 다시 잴 필요가 없다.
+  document.documentElement.style.setProperty("--paper-zoom", String(pct / 100));
+  $("zoom-range").value = String(Math.round(pct / ZOOM_STEP) * ZOOM_STEP);
+  $("zoom-label").textContent = `${pct}%`;
+  $("zoom-fit").setAttribute("aria-pressed", String(setting === "fit"));
+}
+
+function setZoom(pct) {
+  const clamped = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(pct)));
+  storeSet("paperZoom", String(clamped));
+  applyZoom();
+}
+
+function stepZoom(direction) {
+  // 폭 맞춤 상태에서 −/+를 누르면, 지금 보이는 배율에서 한 단계씩 움직인다.
+  const now = Number($("zoom-label").textContent.replace("%", ""));
+  setZoom((Math.round(now / ZOOM_STEP) + direction) * ZOOM_STEP);
+}
+
+function setupZoom() {
+  $("zoom-out").addEventListener("click", () => stepZoom(-1));
+  $("zoom-in").addEventListener("click", () => stepZoom(1));
+  $("zoom-range").addEventListener("input", (e) => setZoom(Number(e.target.value)));
+  $("zoom-fit").addEventListener("click", () => { storeSet("paperZoom", "fit"); applyZoom(); });
+  // Ctrl + 마우스 휠: 한글 오피스처럼 쪽 배율을 바꾼다. 브라우저 전체 확대가 대신 일어나지 않게 막는다.
+  $("doc-scroll").addEventListener("wheel", (e) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    stepZoom(e.deltaY < 0 ? 1 : -1);
+  }, { passive: false });
 }
 
 function setupToolbar() {
-  $("font-down").addEventListener("click", () => changeFont(-1));
-  $("font-up").addEventListener("click", () => changeFont(1));
-  $("line-height").addEventListener("click", () => {
-    const now = Number(storeGet("docLine") || 1.8);
-    const next = LINE_HEIGHTS[(LINE_HEIGHTS.indexOf(now) + 1) % LINE_HEIGHTS.length];
-    storeSet("docLine", String(next));
-    applyDocStyle();
-  });
+  setupDocStyle();
+  setupUndo();
+  setupZoom();
   $("print").addEventListener("click", () => {
     $("print-view").textContent = documentText();
     window.print();
@@ -313,9 +421,90 @@ function setupToolbar() {
   });
 }
 
+// --- 문서 | 대화 너비 조절 막대 ----------------------------------------------------------------
+// 대화 칸의 너비(px)를 CSS 변수 --chat-width로 정하고, 문서 칸은 남는 폭을 쓴다(style.css의 .layout).
+const MIN_CHAT = 280;   // 대화 칸 최소 너비. 이보다 좁으면 입력창과 버튼이 깨진다.
+const MIN_DOC = 360;    // 문서 칸 최소 너비. 이보다 좁으면 종이가 읽기 어렵다.
+const KEY_STEP = 24;    // 키보드 ←/→ 한 번에 바뀌는 폭
+
+function autosizeAll() {
+  for (const name of sectionNames) autosize(sectionEls[name].text);
+}
+
+function setupSplitter() {
+  const layout = document.querySelector(".layout");
+  const chat = document.querySelector(".chat-pane");
+  const splitter = $("splitter");
+
+  // 원하는 대화 너비를 화면 폭 안의 허용 범위로 맞춰 적용한다.
+  function applyChatWidth(px) {
+    const max = layout.clientWidth - MIN_DOC - splitter.offsetWidth;
+    const width = Math.round(Math.min(Math.max(px, MIN_CHAT), Math.max(MIN_CHAT, max)));
+    layout.style.setProperty("--chat-width", `${width}px`);
+    splitter.setAttribute("aria-valuenow", String(Math.round((width / layout.clientWidth) * 100)));
+  }
+
+  // 문서 칸 폭이 바뀌면 '폭 맞춤' 배율을 다시 계산한다. 그리기 한 번에 한 번만.
+  let frame = 0;
+  function refit() {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => { applyZoom(); autosizeAll(); });
+  }
+
+  function saveWidth() { storeSet("chatWidth", String(chat.offsetWidth)); }
+
+  const saved = Number(storeGet("chatWidth"));
+  if (saved) applyChatWidth(saved);
+
+  // 마우스(또는 터치펜)로 끌기. pointer capture: 막대 밖으로 빠르게 움직여도 끄는 동작이 끊기지 않게 한다.
+  splitter.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    splitter.setPointerCapture(e.pointerId);
+    document.body.classList.add("resizing");
+    const onMove = (ev) => {
+      // 대화 칸 너비 = 화면 오른쪽 끝 - 마우스 위치
+      applyChatWidth(layout.getBoundingClientRect().right - ev.clientX - splitter.offsetWidth / 2);
+      refit();
+    };
+    const onUp = () => {
+      splitter.removeEventListener("pointermove", onMove);
+      document.body.classList.remove("resizing");
+      saveWidth();
+      refit();
+    };
+    splitter.addEventListener("pointermove", onMove);
+    splitter.addEventListener("pointerup", onUp, { once: true });
+    splitter.addEventListener("pointercancel", onUp, { once: true });
+  });
+
+  // 키보드: 막대에 초점을 두고 ← 누르면 대화가 넓어지고, → 누르면 좁아진다.
+  splitter.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    applyChatWidth(chat.offsetWidth + (e.key === "ArrowLeft" ? KEY_STEP : -KEY_STEP));
+    saveWidth();
+    refit();
+  });
+
+  // 두 번 누르면 기본 비율(style.css의 38%)로 되돌린다.
+  splitter.addEventListener("dblclick", () => {
+    layout.style.removeProperty("--chat-width");
+    storeSet("chatWidth", "");
+    refit();
+  });
+
+  // 브라우저 창 크기가 바뀌면 저장한 너비를 새 폭에 맞게 다시 맞춘다.
+  window.addEventListener("resize", () => {
+    const width = Number(storeGet("chatWidth"));
+    if (width) applyChatWidth(width);
+    refit();
+  });
+}
+
 // --- 시작 ------------------------------------------------------------------------------------
 async function start() {
   setupToolbar();
+  setupSplitter();
   let state = null;
   sid = storeGet("sid");
   if (sid) {
@@ -328,6 +517,7 @@ async function start() {
   }
   render(state, true);
   applyDocStyle();
+  applyZoom();
 }
 
 start().catch((e) => setStatus(`서버에 연결하지 못했습니다: ${e.message}`));

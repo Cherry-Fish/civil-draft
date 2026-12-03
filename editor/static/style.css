@@ -1,92 +1,133 @@
-/* 문서 편집기 화면 모양.
-   - 왼쪽은 회색 바탕 위의 흰 종이(A4 폭 비율), 오른쪽은 대화 패널
-   - 문서 글자 크기·줄 간격은 --doc-font, --doc-line 변수로 바꾼다(툴바 버튼) */
+/* 문서 편집기 화면 모양. 배치는 한글 오피스를 따른다.
+   - 위: 서식 도구 모음 / 가운데: 회색 바탕 위 A4 쪽 / 아래: 상태 표시줄(배율) / 오른쪽: 대화
+   - 글꼴·크기·줄 간격은 --doc-font-family, --doc-font(pt), --doc-line(%) 변수, 쪽 배율은 --paper-zoom(app.js가 바꿈) */
 
 :root {
-  --bg: #f1efe8;
+  --bg: #e9e8e3;          /* 쪽 바깥 회색 바탕 (한글 오피스의 편집 화면 바탕처럼) */
+  --bar: #f7f6f2;         /* 도구 모음·상태 표시줄 */
   --paper: #ffffff;
   --panel: #ffffff;
   --text: #2c2c2a;
   --muted: #73726c;
   --border: #d3d1c7;
+  --border-strong: #8f8d86;
   --accent: #185fa5;
-  --accent-bg: #e6f1fb;
   --add-bg: #eaf3de;
   --add-text: #27500a;
   --del-text: #a32d2d;
-  --doc-font: 15px;
-  --doc-line: 1.8;
+  --doc-font: 12pt;
+  --doc-line: 160%;
+  --paper-zoom: 1;
   --ui-font: "Malgun Gothic", "맑은 고딕", system-ui, sans-serif;
   --doc-font-family: "Batang", "바탕", "Noto Serif KR", serif;
 }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { background: var(--bg); color: var(--text); font-family: var(--ui-font); font-size: 14px; display: flex; flex-direction: column; }
-button { font: inherit; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
-button:hover { border-color: var(--muted); }
+body { background: var(--bg); color: var(--text); font-family: var(--ui-font); font-size: 13px; display: flex; flex-direction: column; }
+button, select, input { font: inherit; color: var(--text); }
+button { cursor: pointer; }
 button:disabled { opacity: 0.5; cursor: default; }
 .muted { color: var(--muted); }
-
-/* 툴바 */
-.toolbar { display: flex; align-items: center; gap: 6px; padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-.app-title { margin-right: 6px; }
-.sep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
+.sep { width: 1px; height: 18px; background: var(--border); margin: 0 6px; flex: none; }
 .spacer { flex: 1; }
 
-/* 왼쪽 문서 + 오른쪽 대화. 좁은 화면에서는 위아래로 쌓는다. */
-.layout { flex: 1; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr); min-height: 0; }
-@media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
-.doc-pane { overflow: auto; padding: 24px; }
-.chat-pane { display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--border); min-height: 0; }
+/* 도구 단추: 평소에는 테두리 없이, 마우스를 올리면 살짝 드러난다(한글 오피스 도구 모음처럼) */
+.tool { background: transparent; border: 1px solid transparent; border-radius: 3px; padding: 3px 8px; }
+.tool:hover { background: #ebe9e2; border-color: var(--border); }
+.tool[aria-pressed="true"] { background: #e2e0d7; border-color: var(--border); }
+select { background: #fff; border: 1px solid var(--border); border-radius: 3px; height: 26px; padding: 0 4px; }
 
-/* 종이 */
-.paper { max-width: 760px; margin: 0 auto; background: var(--paper); border: 1px solid var(--border); padding: 56px 64px; min-height: 900px;
+/* 서식 도구 모음 */
+.toolbar { display: flex; align-items: center; gap: 2px; padding: 5px 12px; background: var(--bar); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.app-title { margin-right: 6px; }
+.toolbar select { margin: 0 2px; }
+#font-family { width: 96px; }
+
+/* 왼쪽 문서 | 막대 | 오른쪽 대화. 대화 너비는 --chat-width(막대를 끌면 app.js가 바꿈), 문서는 남는 폭을 쓴다.
+   대화는 늘 오른쪽에 둔다. 폰처럼 좁은 화면(720px 이하)에서만 위아래로 쌓고 막대를 숨긴다.
+   (720px: 대화 최소 280 + 막대 + 문서 최소 360 ≈ 650px이 나란히 놓을 수 있는 최소 폭이라 그보다 조금 넉넉하게) */
+.layout { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 10px var(--chat-width, 38%); min-height: 0; }
+@media (max-width: 720px) {
+  .layout { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  .splitter { display: none; }
+}
+
+/* 문서 칸: 스크롤되는 편집 화면 + 아래 상태 표시줄 */
+.doc-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.doc-scroll { flex: 1; overflow: auto; padding: 24px 20px; }
+
+/* A4 쪽: 폭 210mm, 한글 기본 여백(위 20 · 아래 15 · 왼쪽·오른쪽 30mm).
+   zoom: 쪽 전체(글자·여백 포함)를 배율만큼 키우고 줄인다. 글이 줄바꿈되는 위치는 배율과 상관없이 같다. */
+.paper { width: 210mm; min-height: 297mm; margin: 0 auto; padding: 20mm 30mm 15mm; background: var(--paper);
+         border: 1px solid #cfcdc4; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12); zoom: var(--paper-zoom);
          font-family: var(--doc-font-family); font-size: var(--doc-font); line-height: var(--doc-line); }
-.paper-title { text-align: center; font-size: 1.6em; font-weight: normal; margin: 0 0 32px; }
-.hint { font-family: var(--ui-font); font-size: 14px; color: var(--muted); text-align: center; }
-.section { margin-bottom: 20px; }
-.section-head { display: flex; align-items: center; gap: 8px; font-family: var(--ui-font); font-size: 13px; color: var(--muted); margin-bottom: 2px; }
+.paper-title { text-align: center; font-size: 1.6em; font-weight: normal; margin: 0 0 1.2em; }
+.hint { font-family: var(--ui-font); font-size: 10pt; color: var(--muted); text-align: center; }
+.section { margin-bottom: 1.2em; }
+.section-head { font-family: var(--ui-font); font-size: 9pt; color: var(--muted); margin-bottom: 2px; }
 .section-head .name { font-weight: bold; color: var(--text); }
-.section-text { width: 100%; border: 1px solid transparent; border-radius: 4px; padding: 4px 6px; resize: none; overflow: hidden;
+.section-text { width: 100%; border: 1px solid transparent; border-radius: 2px; padding: 2px 4px; resize: none; overflow: hidden;
                 font: inherit; line-height: inherit; color: inherit; background: transparent; }
-.section-text:hover { border-color: var(--border); }
-.section-text:focus { outline: none; border-color: var(--accent); background: #fcfcfa; }
+.section-text:hover { border-color: #e4e2da; }
+.section-text:focus { outline: none; border-color: #b9c9db; background: #fcfcfa; }
 .section-text[readonly] { color: var(--muted); }
 
 /* 도우미 수정안 상자 */
-.proposal { border: 1px solid var(--accent); border-radius: 6px; padding: 8px 10px; margin-top: 6px; background: #fbfdff; }
-.proposal-head { font-family: var(--ui-font); font-size: 12px; color: var(--accent); margin-bottom: 4px; }
+.proposal { border: 1px solid var(--accent); border-radius: 4px; padding: 8px 10px; margin-top: 6px; background: #fbfdff; }
+.proposal-head { font-family: var(--ui-font); font-size: 9pt; color: var(--accent); margin-bottom: 4px; }
 .proposal-body { white-space: pre-wrap; }
 .diff-add { background: var(--add-bg); color: var(--add-text); }
 .diff-del { color: var(--del-text); text-decoration: line-through; }
-.proposal-actions { display: flex; gap: 6px; margin-top: 8px; font-family: var(--ui-font); font-size: 13px; }
+.proposal-actions { display: flex; gap: 6px; margin-top: 8px; font-family: var(--ui-font); font-size: 9pt; }
+.proposal-actions button { background: #fff; border: 1px solid var(--border); border-radius: 3px; padding: 2px 10px; }
 .proposal-actions .accept { border-color: var(--accent); color: var(--accent); }
 
 /* 근거 자료 */
-details.sources { font-family: var(--ui-font); font-size: 12px; color: var(--muted); margin-top: 2px; }
+details.sources { font-family: var(--ui-font); font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.5; }
 .source { margin: 6px 0; padding: 6px 8px; background: var(--bg); border-radius: 4px; }
 .source-text { white-space: pre-wrap; margin-top: 4px; color: var(--text); }
 
+/* 상태 표시줄 */
+.statusbar { display: flex; align-items: center; gap: 4px; padding: 3px 12px; background: var(--bar); border-top: 1px solid var(--border);
+             font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+.statusbar .tool { padding: 0 7px; }
+#zoom-range { width: 110px; }
+#zoom-label { min-width: 3.2em; text-align: right; color: var(--text); }
+
+/* 너비 조절 막대: 잡을 수 있는 폭은 10px, 보이는 것은 가운데 얇은 선 하나.
+   마우스를 올리거나 끄는 동안 선만 진한 회색으로 천천히 바뀐다(눈에 거슬리지 않게). */
+.splitter { position: relative; cursor: col-resize; touch-action: none; }
+.splitter::before { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--border);
+                    transition: background-color 0.15s; }
+.splitter:hover::before, .splitter:focus-visible::before, body.resizing .splitter::before { background: var(--border-strong); }
+.splitter:focus-visible { outline: none; }
+/* 끄는 동안 글자가 선택되거나 커서가 바뀌지 않게 */
+body.resizing { cursor: col-resize; user-select: none; }
+
 /* 대화 패널 */
-.summary-box { border-bottom: 1px solid var(--border); padding: 8px 14px; font-size: 13px; }
+.chat-pane { display: flex; flex-direction: column; background: var(--panel); min-height: 0; min-width: 0; }
+.summary-box { border-bottom: 1px solid var(--border); padding: 8px 14px; }
 .summary-box summary { cursor: pointer; color: var(--muted); }
 .summary { white-space: pre-wrap; margin-top: 6px; line-height: 1.6; }
-.messages { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.messages { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
 .msg { line-height: 1.6; max-width: 95%; }
-.msg.user { align-self: flex-end; background: var(--bg); border-radius: 12px; padding: 7px 11px; max-width: 85%; white-space: pre-wrap; }
+.msg.user { align-self: flex-end; background: #f1efe8; border-radius: 12px; padding: 7px 11px; max-width: 85%; white-space: pre-wrap; }
 .msg.assistant blockquote { margin: 6px 0; padding: 4px 10px; border-left: 3px solid #ba7517; color: #633806; background: #faeeda; }
 .msg.pending { color: var(--muted); font-style: italic; }
 .examples { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px 8px; }
-.examples button { font-size: 12px; border-radius: 14px; }
+.examples button { font-size: 12px; background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 3px 10px; }
 .chat-form { display: flex; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--border); }
-.chat-form textarea { flex: 1; font: inherit; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; resize: vertical; }
+.chat-form textarea { flex: 1; font: inherit; font-size: 14px; border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; resize: vertical; }
+.chat-form button { background: #fff; border: 1px solid var(--border); border-radius: 4px; padding: 0 14px; }
 
-/* 인쇄: 문서 글만 A4로 찍는다(화면의 버튼·대화는 숨김). 인쇄 창에서 'PDF로 저장'을 고르면 PDF가 된다. */
+/* 인쇄: 문서 글만 A4로 찍는다(화면의 도구·대화는 숨김). 여백·글꼴·크기·줄 간격은 화면과 같게.
+   인쇄 창에서 'PDF로 저장'을 고르면 PDF가 된다. */
 #print-view { display: none; }
-@page { size: A4; margin: 25mm 20mm; }
+@page { size: A4; margin: 20mm 30mm 15mm; }
 @media print {
   body > *:not(#print-view) { display: none !important; }
   body { background: #fff; display: block; }
-  #print-view { display: block; white-space: pre-wrap; font-family: var(--doc-font-family); font-size: 12pt; line-height: 1.8; color: #000; }
+  #print-view { display: block; white-space: pre-wrap; font-family: var(--doc-font-family); font-size: var(--doc-font);
+                line-height: var(--doc-line); color: #000; }
 }
