@@ -175,9 +175,17 @@
   - 임베딩 모델 캐시: 처음 쓸 때 자동으로 내려받음(약 2.3GB)
   - `chroma_db/`: `scripts/rag_03_store.py`. `data/raw/`가 바뀐 것을 받았으면 다시 실행한다.
 - 맥북 조건: **Apple Silicon + macOS 14 이상**. `uv.lock`의 torch 2.15는 맥용 파일이 `macosx_14_0_arm64`뿐이라 인텔 맥에서는 설치되지 않는다.
-- 맥북 준비 순서: Homebrew → `brew install git gh uv` → `gh auth login` → `gh repo clone blue3974/civil-draft` → `uv sync` → `.env` 작성 → `rag_03_store.py` → `llm_00_models.py`(학교 API 연결 확인) → `eval_01_retrieval.py`(34/34면 정상)
+- 맥북 준비 순서: Homebrew → `brew install git gh uv` → `gh auth login` → `gh auth setup-git` → `gh repo clone blue3974/civil-draft` → `uv sync` → `.env` 작성 → `rag_03_store.py` → `llm_00_models.py`(학교 API 연결 확인) → `eval_01_retrieval.py`(34/34면 정상)
 - 맥에서는 셸이 zsh다. 위 PowerShell 주의와 아래 '로컬 PC 환경 메모'는 Windows PC 기준이다.
-- 아직 확인하지 않은 것: 맥에서의 실제 실행, 임베딩 장치 `mps`(M 칩 GPU, 우선 `cpu`로 쓴다), 학교 LLM API가 학교 밖에서 열리는지. 법령 API는 다시 수집할 때만 필요하다(원문은 `data/raw/`에 있음).
+- 맥북 확인 (2026-12-03, M1 · RAM 8GB · macOS 15.4): 준비 순서를 끝까지 통과. `llm_00_models.py` 모델 3개, `eval_01_retrieval.py` **34/34 · 가상 판례 7회**(윈도우와 같음), `--no-rewrite`도 30/34 · 9회로 같음
+  - **Cloudflare WARP를 켜 두면 학교 LLM API(`code.cu.ac.kr`)에 연결되지 않는다.** 학교 서버가 WARP 주소에서 온 접속을 응답 없이 버린다(다른 사이트는 됨). WARP를 끄자 바로 연결됐다.
+    - 증상: LLM 호출마다 최대 약 6분 멈춘 것처럼 보인다(`llm.py`의 timeout 120초 × openai SDK 기본 재시도 2회). 질의 변환을 켠 평가·초안·대화가 몇 시간씩 걸림
+    - 해결(적용함): WARP 설정 Preferences → Advanced → Split Tunnels의 제외 목록에 `code.cu.ac.kr`을 넣었다. WARP를 켠 채로 학교 서버만 Wi-Fi로 나가고(401 응답 확인) 나머지는 WARP를 거친다. 터미널로는 `"/Applications/Cloudflare WARP.app/Contents/Resources/warp-cli" tunnel host add code.cu.ac.kr`
+    - 확인: `warp-cli tunnel host list`에 `code.cu.ac.kr`이 있는지. WARP를 다시 설치하거나 초기화하면 다시 넣는다
+  - git push·pull 때마다 키체인 창("git-credential-osxkeychain이 github.com 비밀 정보를 사용하려고 합니다")이 떴다. git이 GitHub 비밀번호를 키체인에서 꺼내는데, 맥에는 기본 git(`/usr/bin/git`)과 Homebrew git이 둘 다 있어 키체인이 따로 묻는다 → `gh auth setup-git`으로 github.com 인증을 gh에 맡겨 해결(두 git 모두 gh만 부르는 것 확인)
+  - `.env`의 `EMBEDDING_DEVICE` 줄에 모델 이름(`BAAI/bge-m3`)이 들어가 `Invalid device string` 오류가 났다. 이 줄은 비워 두면 `cpu`다.
+  - RAM이 윈도우 PC와 비슷해서 같은 주의가 필요하다. 스왑이 10GB 넘게 차 있을 때 검색 평가가 20초 → 수 분으로 느려졌다(Discord·IntelliJ·며칠째 켜 둔 VS Code 창 등). 임베딩 모델을 쓰기 전에 다른 앱을 닫거나 재부팅한다.
+- 아직 확인하지 않은 것: 임베딩 장치 `mps`(M 칩 GPU, 우선 `cpu`로 쓴다), 학교 LLM API가 학교 밖에서 열리는지(위 확인 때의 네트워크가 학교 안인지는 확인하지 않았다). 법령 API는 다시 수집할 때만 필요하다(원문은 `data/raw/`에 있음).
 - Claude의 메모리는 PC마다 따로다. 프로젝트의 기준은 이 문서가 맡는다.
 
 ## 로컬 PC 환경 메모 (Windows PC)
