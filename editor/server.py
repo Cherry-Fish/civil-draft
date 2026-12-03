@@ -30,9 +30,12 @@ from civil_draft.assistant import (
     accept_proposal,
     edit_section,
     handle,
+    current_claim,
     new_conversation,
     reject_proposal,
+    set_claim_type,
 )
+from civil_draft.claims import CLAIM_TYPES
 from civil_draft.rag.embedding import get_model
 from civil_draft.rag.prompt import DOC_TYPE_LABELS
 from civil_draft.rag.search import SearchResult
@@ -63,12 +66,18 @@ class SectionIn(BaseModel):
     text: str
 
 
+class ClaimIn(BaseModel):
+    key: str | None  # None이면 '자동'(LLM이 고름)
+
+
 # --- 상태 → JSON --------------------------------------------------------------------------------
 # 검색 결과(SearchResult) 같은 파이썬 객체는 그대로 보낼 수 없어서, 화면에 필요한 값만 골라 dict로 바꾼다.
 def _source(r: SearchResult) -> dict:
     m = r.metadata
     label = DOC_TYPE_LABELS.get(m["doc_type"], m["doc_type"])
-    return {"label": f"[{label}] {m['title']} / {m['section']}", "score": round(r.score, 3), "text": r.text}
+    # 청구 유형에 정해 둔 자료(claims.py)는 검색한 것이 아니라 유사도 점수가 없다. 화면에 '유형 지정'으로 보인다.
+    score = None if m.get("pinned") else round(r.score, 3)
+    return {"label": f"[{label}] {m['title']} / {m['section']}", "score": score, "text": r.text}
 
 
 def _message(m: dict) -> dict:
@@ -81,17 +90,29 @@ def _message(m: dict) -> dict:
 
 
 def _state(sid: str, conv: Conversation) -> dict:
-    """화면을 그리는 데 필요한 모든 것: 대화, 사건 정리, 섹션별 본문·수정안·근거."""
+    """화면을 그리는 데 필요한 모든 것: 대화, 사건 정리, 청구 유형, 섹션별 본문·수정안·근거."""
+    claim = current_claim(conv)
     return {
         "session_id": sid,
         "messages": [_message(m) for m in conv.messages],
         "case_summary": conv.case_summary,
+        # 청구 유형(claims.py): 지금 정해진 유형과 이유, 사용자가 직접 골랐는지, 고를 수 있는 목록
+        "claim": {
+            "key": claim.key if claim else None,
+            "name": claim.name if claim else None,
+            "reason": conv.claim_reason,
+            "by_user": conv.claim_by_user,
+        },
+        "claim_types": [{"key": c.key, "name": c.name} for c in CLAIM_TYPES],
         "sections": [
             {
                 "name": name,
                 "text": conv.draft.get(name, ""),
                 "proposal": conv.proposals.get(name),
                 "sources": [_source(r) for r in conv.sources.get(name, [])],
+                # 생성 후 검증 결과(verify.py): 본문과 수정안 각각의 '확인이 필요한 곳'
+                "warnings": conv.warnings.get(name, []),
+                "proposal_warnings": conv.proposal_warnings.get(name, []),
             }
             for name in SECTION_NAMES
         ],
@@ -148,6 +169,17 @@ def put_section(sid: str, name: str, body: SectionIn) -> dict:
     except ValueError as e:
         raise HTTPException(404, str(e)) from None
     return {"ok": True}
+
+
+@app.put("/api/sessions/{sid}/claim_type")
+def put_claim_type(sid: str, body: ClaimIn) -> dict:
+    """사용자가 청구 유형을 직접 고른다. 문서는 바로 바꾸지 않고, 다시 만들라고 하면 그 유형으로 쓴다."""
+    conv = _get(sid)
+    try:
+        set_claim_type(conv, body.key)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    return _state(sid, conv)
 
 
 @app.post("/api/sessions/{sid}/sections/{name}/accept")

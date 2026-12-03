@@ -17,15 +17,16 @@
 import json
 import re
 from dataclasses import dataclass, field
-from functools import lru_cache
 from typing import Callable
 
+from civil_draft.claims import BY_KEY, ClaimType, classify_claim, with_rules
 from civil_draft.complaint import SECTIONS, assemble, clean_section, generate_section, retrieve
 from civil_draft.llm import chat
 from civil_draft.rag.prompt import DRAFT_SYSTEM, build_chat_messages, build_messages
+from civil_draft.rag.laws import same_article
 from civil_draft.rag.query import legal_terms
 from civil_draft.rag.search import SearchResult, search
-from civil_draft.rag.store import get_collection
+from civil_draft.verify import problems, unverified_citations, warning_block
 
 SECTION_NAMES = [s.name for s in SECTIONS]
 INTENTS = {"case", "draft", "revise", "question"}
@@ -53,6 +54,21 @@ class Conversation:
     # 도우미가 제안한 새 본문(섹션 이름 → 글). 편집기 화면(propose_edits=True)에서만 쓴다.
     # 사용자가 [반영]을 눌러야 draft로 옮겨진다(accept_proposal).
     proposals: dict[str, str] = field(default_factory=dict)
+    # 생성 후 검증 결과(verify.problems): 섹션 이름 → 경고 줄 목록. 본문용과 수정안용을 따로 둔다.
+    warnings: dict[str, list[str]] = field(default_factory=dict)
+    proposal_warnings: dict[str, list[str]] = field(default_factory=dict)
+    # 사용자가 문서에서 직접 고친 섹션. 여기 쓴 금액·날짜는 사용자가 직접 한 말로 본다(검증 기준에 넣음).
+    user_edited: set[str] = field(default_factory=set)
+    # 청구 유형(claims.py). 초안을 만들 때마다 LLM이 사건 정리를 보고 고른다.
+    # 사용자가 직접 고르면(편집기) claim_by_user=True가 되고, 그 뒤로는 자동으로 바꾸지 않는다.
+    claim_type: str | None = None  # claims.BY_KEY의 키. None이면 아직 정하지 않음(또는 고르지 못함)
+    claim_reason: str = ""
+    claim_by_user: bool = False
+    drafted_with: str | None = None  # 마지막 초안을 만들 때 쓴 유형. 유형을 바꿨을 때 '다시 만들라'고 안내할지 정한다.
+
+
+def current_claim(conv: Conversation) -> ClaimType | None:
+    return BY_KEY.get(conv.claim_type) if conv.claim_type else None
 
 
 def new_conversation() -> Conversation:
@@ -178,82 +194,72 @@ def _placeholders(text: str) -> list[str]:
     return sorted(set(re.findall(r"\(([가-힣]{2,6})\)", text)))
 
 
-# --- 인용 검증 --------------------------------------------------------------------------------
-# LLM이 그럴듯하지만 없는 조문을 지어내는 일이 실제로 있었다('민법 제464조(지연의 책임)').
-# 프롬프트 규칙만으로는 막을 수 없으므로, 답에 나온 '법령명 제N조'를 우리 법령 DB와 맞춰 보고
-# DB에 없는 조문이면 경고를 붙인다. (DB에 없다고 꼭 틀린 것은 아니지만, 확인되지 않았다는 사실은 알려야 한다.)
-# 답에 쓰인 이름(띄어쓰기를 뺀 것) → DB에 저장된 법령 이름
-LAW_NAMES = {
-    "민법": "민법",
-    "민사소송법": "민사소송법",
-    "소송촉진법": "소송촉진 등에 관한 특례법",
-    "소송촉진등에관한특례법": "소송촉진 등에 관한 특례법",
-}
-CITATION = re.compile(r"(민사소송법|민법|소송촉진\s*등에\s*관한\s*특례법|소송촉진법)\s*제\s*(\d+)\s*조")
+# --- 생성 후 검증 (verify.py) ----------------------------------------------------------------------
+def _user_text(conv: Conversation) -> str:
+    """검증의 기준: 사용자가 직접 한 말 = 대화의 사용자 메시지 + 사용자가 문서에서 직접 고친 섹션.
+    사건 정리는 LLM이 쓴 것이라 넣지 않는다(거기에 틀린 사실이 있어도 그대로 통과하게 되므로)."""
+    said = [m["content"] for m in conv.messages if m["role"] == "user"]
+    edited = [conv.draft.get(name, "") for name in conv.user_edited]
+    return "\n".join(said + edited)
 
 
-@lru_cache(maxsize=1)
-def _known_articles() -> frozenset[tuple[str, str]]:
-    """벡터 DB에 들어 있는 법령 조문 (법령명, 조 번호) 목록. 예) ("민법", "379")"""
-    found = get_collection().get(where={"doc_type": "laws"}, include=["metadatas"])
-    known = set()
-    for meta in found["metadatas"]:
-        match = re.match(r"(.*?)\s*제(\d+)조", meta["section"])  # "민법 제379조(법정이율)"
-        if match:
-            known.add((match.group(1).strip(), match.group(2)))
-    return frozenset(known)
+def _all_sources(conv: Conversation) -> list[SearchResult]:
+    """소장 전체의 근거 자료(네 섹션 합침). 청구원인에서 청구취지의 근거 법령을 언급해도 근거 없는 인용이 아니다."""
+    return [r for results in conv.sources.values() for r in results]
 
 
-def unverified_citations(text: str) -> list[str]:
-    """글에 나온 조문 중 우리 법령 DB에 없는 것을 '민법 제464조' 형태로 돌려준다."""
-    missing = []
-    for name, number in CITATION.findall(text):
-        law = LAW_NAMES[re.sub(r"\s+", "", name)]
-        label = f"{law} 제{number}조"
-        if (law, number) not in _known_articles() and label not in missing:
-            missing.append(label)
-    return missing
+def _section_problems(conv: Conversation, sections: dict[str, str]) -> dict[str, list[str]]:
+    user_text, sources = _user_text(conv), _all_sources(conv)
+    return {name: problems(text, sources, user_text) for name, text in sections.items()}
 
 
-def _citation_warning(text: str) -> str:
-    missing = unverified_citations(text)
-    if not missing:
-        return ""
-    return (
-        f"\n\n> ⚠ 참고 자료에 없는 조문이 나왔습니다: {', '.join(missing)}. "
-        "실제 조문과 다를 수 있으니 국가법령정보센터(law.go.kr)에서 확인하세요."
-    )
+def _problem_lines(by_section: dict[str, list[str]]) -> list[str]:
+    """대화창에 보일 경고 줄: '[청구취지] 말씀하지 않은 금액: …' 형태."""
+    return [f"[{name}] {line}" for name, lines in by_section.items() for line in lines]
 
 
 def _make_draft(conv: Conversation, progress: Callable[[str], None], propose: bool = False) -> dict:
     if not conv.case_summary:
         return {"role": "assistant", "content": "먼저 어떤 일이 있었는지 알려 주세요. 사건 내용을 바탕으로 초안을 만듭니다."}
+    # 청구 유형을 먼저 하나로 정한다. 사실이 늘었으면 유형이 바뀔 수 있으므로 초안을 만들 때마다 다시 고른다.
+    if not conv.claim_by_user:
+        progress("청구 유형 정하는 중...")
+        claim, conv.claim_reason = classify_claim(conv.case_summary)
+        conv.claim_type = claim.key if claim else None
+    claim = current_claim(conv)
+    claim_line = f"청구 유형: **{claim.name}** — {conv.claim_reason}\n\n" if claim else ""
+
     draft: dict[str, str] = {}
     sources: dict[str, list[SearchResult]] = {}
     for section in SECTIONS:
         progress(f"{section.name} 작성 중...")
-        text, results = generate_section(conv.case_summary, section, previous=draft)
+        text, results = generate_section(conv.case_summary, section, previous=draft, claim=claim)
         draft[section.name] = text
         sources[section.name] = results
     conv.sources = sources
+    conv.drafted_with = conv.claim_type
+    progress("사실·근거 확인 중...")
+    checked = _section_problems(conv, draft)
 
     if propose and any(conv.draft.values()):
         # 이미 문서가 있으면(사용자가 직접 고쳤을 수 있다) 덮어쓰지 않고 섹션별 수정안으로 둔다.
         conv.proposals = {name: text for name, text in draft.items() if text != conv.draft.get(name)}
+        conv.proposal_warnings = {name: checked[name] for name in conv.proposals}
         return {
             "role": "assistant",
-            "content": "새 초안을 섹션별 **수정안**으로 문서에 표시했습니다. 반영할 섹션을 골라 주세요."
-            + _citation_warning(assemble(draft)),
+            "content": claim_line + "새 초안을 섹션별 **수정안**으로 문서에 표시했습니다. 반영할 섹션을 골라 주세요."
+            + warning_block(_problem_lines(conv.proposal_warnings)),
         }
     conv.draft = draft
-    conv.proposals = {}
+    conv.proposals, conv.proposal_warnings, conv.user_edited = {}, {}, set()
+    conv.warnings = checked
 
-    text = "소장 초안을 만들었습니다."
+    text = claim_line + "소장 초안을 만들었습니다."
     holes = _placeholders(assemble(draft))
     if holes:
         text += f"\n\n비워 둔 곳: {', '.join(f'({h})' for h in holes)} — 알려 주시면 채워 넣겠습니다."
     text += "\n\n고칠 곳이 있으면 말씀해 주세요. 예) \"청구원인을 더 자세히 써 줘\", \"12%는 왜 붙어요?\""
-    return {"role": "assistant", "content": text + _citation_warning(assemble(draft))}
+    return {"role": "assistant", "content": text + warning_block(_problem_lines(checked))}
 
 
 def _revise(conv: Conversation, section_name: str | None, instruction: str, propose: bool = False) -> dict:
@@ -261,7 +267,8 @@ def _revise(conv: Conversation, section_name: str | None, instruction: str, prop
         return {"role": "assistant",
                 "content": f"어느 부분을 고칠까요? ({' / '.join(SECTION_NAMES)}) 섹션 이름을 넣어 다시 말씀해 주세요."}
     section = next(s for s in SECTIONS if s.name == section_name)
-    results = retrieve(conv.case_summary, section)
+    claim = current_claim(conv)
+    results = retrieve(conv.case_summary, section, claim)
     others = {name: text for name, text in conv.draft.items() if name != section_name}
     # 아직 반영하지 않은 수정안이 있으면 그것을 이어서 고친다("더 짧게" 같은 연속 요청을 위해).
     current = conv.proposals.get(section_name) or conv.draft.get(section_name, "")
@@ -270,22 +277,27 @@ def _revise(conv: Conversation, section_name: str | None, instruction: str, prop
         "요청과 관계없는 부분은 그대로 두세요.\n\n"
         f"# 현재 {section_name}\n{current}\n\n# 수정 요청\n{instruction}"
     )
+    task = with_rules(task, section_name, claim)  # 고칠 때도 유형의 작성 규칙을 지키게 한다.
     messages = build_messages(conv.case_summary, task, results, previous=others, system=DRAFT_SYSTEM)
     new_text = clean_section(chat(messages), section_name)
     conv.sources[section_name] = results
+    checked = _section_problems(conv, {section_name: new_text})
 
     if propose:  # 편집기 화면: 바로 고치지 않고 수정안으로 둔다.
         conv.proposals[section_name] = new_text
+        conv.proposal_warnings[section_name] = checked[section_name]
         return {
             "role": "assistant",
             "content": f"**{section_name}** 수정안을 문서에 표시했습니다. 반영할지 골라 주세요."
-            + _citation_warning(new_text),
+            + warning_block(_problem_lines(checked)),
         }
     conv.draft[section_name] = new_text
+    conv.warnings[section_name] = checked[section_name]
+    conv.user_edited.discard(section_name)
     return {
         "role": "assistant",
         "content": f"**{_eul(section_name)}** 고쳤습니다. 다른 부분도 바꿔야 하면 말씀해 주세요."
-        + _citation_warning(conv.draft[section_name]),
+        + warning_block(_problem_lines(checked)),
         "block": conv.draft[section_name],
     }
 
@@ -307,14 +319,22 @@ def question_sources(question: str, case_summary: str = "") -> list[SearchResult
     # 법률 질문에 맞는 조문 원문이 없으면 모델이 기억으로 조문을 지어낸다.
     # (3개일 때 "돈을 빌려줬는데 안 갚으면…"에 제598조(소비대차)가 빠지자 '제464조(소비대차)'를 지어냈다.)
     law_query = terms or query
-    return results + [r for r in search(law_query, k=5, doc_type="laws") if r.id not in seen]
+    laws = [r for r in search(law_query, k=5, doc_type="laws") if r.id not in seen]
+    # 찾은 조문과 같은 묶음(법률 조문 ↔ 그 내용을 정한 대통령령)도 함께 가져온다(rag/laws.py).
+    # 법령이 11개 → 17개로 늘자 "연 12%는 왜 붙어요?"에서 소송촉진법 제3조는 2위인데 연 12%를 정한 대통령령은 6위로 밀렸다.
+    return results + laws + same_article(results + laws)
 
 
 def _answer(conv: Conversation, user_input: str) -> dict:
     results = question_sources(user_input, conv.case_summary)
     # 이전 대화는 최근 6개만 보낸다. 길어질수록 느려지고, 오래된 말은 답에 별 도움이 되지 않는다.
     history = [{"role": m["role"], "content": m["content"]} for m in conv.messages[:-1]][-6:]
-    context = {"현재 사건 정리": conv.case_summary, "현재 초안": assemble(conv.draft) if conv.draft else ""}
+    claim = current_claim(conv)
+    context = {
+        "현재 사건 정리": conv.case_summary,
+        "청구 유형": claim.name if claim else "",
+        "현재 초안": assemble(conv.draft) if conv.draft else "",
+    }
     messages = build_chat_messages(history, user_input, results, context=context)
     answer = chat(messages)
 
@@ -327,7 +347,8 @@ def _answer(conv: Conversation, user_input: str) -> dict:
             {"role": "user", "content": f"방금 답에 참고 자료에 없는 조문({', '.join(bad)})이 있습니다. "
                                         "그 조문은 빼고, 참고 자료에 있는 조문만 근거로 다시 답하세요."},
         ])
-    return {"role": "assistant", "content": answer + _citation_warning(answer), "sources": results}
+    # 답변은 조문만 점검한다(답에는 이자 계산 결과 같은 금액이 나올 수 있어 금액·날짜 점검은 하지 않음).
+    return {"role": "assistant", "content": answer + warning_block(problems(answer, results)), "sources": results}
 
 
 # --- 4. 메시지 하나 처리 ---------------------------------------------------------------------
@@ -377,17 +398,48 @@ def edit_section(conv: Conversation, section_name: str, text: str) -> None:
     if section_name not in SECTION_NAMES:
         raise ValueError(f"없는 섹션입니다: {section_name}")
     conv.draft[section_name] = text
+    # 사용자가 직접 고친 글은 사용자의 말로 본다: 경고를 지우고, 이후 검증의 기준에 넣는다.
+    conv.user_edited.add(section_name)
+    conv.warnings.pop(section_name, None)
 
 
 def accept_proposal(conv: Conversation, section_name: str) -> bool:
-    """수정안을 문서에 반영한다. 수정안이 없으면 False."""
+    """수정안을 문서에 반영한다(수정안의 경고도 함께 옮긴다). 수정안이 없으면 False."""
     text = conv.proposals.pop(section_name, None)
     if text is None:
         return False
     conv.draft[section_name] = text
+    conv.warnings[section_name] = conv.proposal_warnings.pop(section_name, [])
+    conv.user_edited.discard(section_name)
     return True
 
 
 def reject_proposal(conv: Conversation, section_name: str) -> bool:
     """수정안을 버린다. 수정안이 없으면 False."""
+    conv.proposal_warnings.pop(section_name, None)
     return conv.proposals.pop(section_name, None) is not None
+
+
+def set_claim_type(conv: Conversation, key: str | None) -> None:
+    """사용자가 청구 유형을 직접 고른다(편집기). None이면 '자동': 도우미가 사건 내용을 보고 다시 고른다.
+
+    이미 만든 초안은 바로 바꾸지 않는다. 다시 만들라고 하면 새 유형으로 쓴 수정안이 나온다.
+    """
+    if key is not None and key not in BY_KEY:
+        raise ValueError(f"없는 청구 유형입니다: {key}")
+    if key is None:
+        conv.claim_by_user = False
+        if conv.case_summary:  # 바로 다시 고른다. 화면에 '자동 (어떤 유형)'과 이유를 맞게 보여 주기 위해서다.
+            claim, conv.claim_reason = classify_claim(conv.case_summary)
+            conv.claim_type = claim.key if claim else None
+        else:
+            conv.claim_type, conv.claim_reason = None, ""
+        claim = current_claim(conv)
+        text = "청구 유형을 **자동**으로 바꿨습니다." + (f" 사건 내용으로 보면 **{claim.name}**입니다." if claim else
+                                                   " 초안을 만들 때 사건 내용을 보고 고릅니다.")
+    else:
+        conv.claim_type, conv.claim_reason, conv.claim_by_user = key, "사용자가 직접 골랐습니다.", True
+        text = f"청구 유형을 **{BY_KEY[key].name}**(으)로 정했습니다."
+    if any(conv.draft.values()) and conv.claim_type != conv.drafted_with:
+        text += " 지금 문서에 반영하려면 \"**초안 다시 만들어 줘**\"라고 해 주세요."
+    conv.messages.append({"role": "assistant", "content": text})

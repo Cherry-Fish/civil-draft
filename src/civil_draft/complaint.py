@@ -13,6 +13,7 @@
 
 from dataclasses import dataclass
 
+from civil_draft.claims import COMMON_PARTS, ClaimType, pinned_form_part, pinned_laws, with_rules
 from civil_draft.llm import chat
 from civil_draft.rag.prompt import DRAFT_SYSTEM, build_messages
 from civil_draft.rag.query import legal_terms
@@ -68,15 +69,27 @@ SECTIONS = [
 ]
 
 
-def retrieve(case: str, section: Section) -> list[SearchResult]:
-    """섹션에 맞는 참고 자료를 모은다: ① 서식의 해당 항목 ② 법령·판례(종류별로 개수 보장)."""
+def retrieve(case: str, section: Section, claim: ClaimType | None = None) -> list[SearchResult]:
+    """섹션에 맞는 참고 자료를 모은다: ① 서식의 해당 항목 ② 법령·판례(종류별로 개수 보장).
+
+    claim(청구 유형, claims.py)이 정해져 있으면 서식과 법령은 검색하지 않고 유형에 정해 둔 것을 쓴다.
+    판례는 사건마다 다르므로 계속 검색한다. claim이 없으면 예전처럼 모두 검색한다(평가 스크립트도 이 방식).
+    """
     results = []
     for part in section.form_parts:
-        results += search(case, k=1, doc_type="forms", section=part)
+        if claim and claim.form_title:
+            results += pinned_form_part(claim.form_title, part)  # 유형의 서식 하나만 (섹션마다 다른 서식이 섞이지 않게)
+        elif claim and part not in COMMON_PARTS:
+            continue  # 유형에 맞는 서식이 없다. 다른 유형의 청구취지·청구원인을 참고하면 논리가 섞이므로 서식 없이 쓴다.
+        else:
+            results += search(case, k=1, doc_type="forms", section=part)
     # 질의 변환: 사건 설명("주먹으로 때려…")에서 법률 용어("불법행위, 위자료…")를 뽑는다.
     # 같은 사건이면 섹션이 달라도 용어는 한 번만 뽑는다(legal_terms가 결과를 기억해 둔다).
     terms = legal_terms(case) if section.query_with_case else ""
     for doc_type, k in section.sources:
+        if claim and doc_type == "laws":
+            results += pinned_laws(claim.laws.get(section.name, []))  # 유형에 정해 둔 조문(검색 순위에 맡기지 않음)
+            continue
         if not section.query_with_case:
             query = section.query_hint
         elif doc_type == "laws" and terms:
@@ -84,8 +97,8 @@ def retrieve(case: str, section: Section) -> list[SearchResult]:
             # (평가에서 확인: 폭행 사건의 제750조가 '사건+용어'로는 5위, '용어'만으로는 1위)
             query = f"{terms}\n{section.query_hint}"
         else:
-            # 판례는 사실관계도 비교해야 하므로 사건 설명 + 용어로 찾는다.
-            query = "\n".join(p for p in [case, terms, section.query_hint] if p)
+            # 판례는 사실관계도 비교해야 하므로 사건 설명 + 용어로 찾는다. 유형이 정해졌으면 유형 이름도 넣는다.
+            query = "\n".join(p for p in [case, terms, section.query_hint, claim.name if claim else ""] if p)
         results += search(query, k=k, doc_type=doc_type)
     return results
 
@@ -99,10 +112,16 @@ def clean_section(text: str, name: str) -> str:
     return "\n".join(lines).strip()
 
 
-def generate_section(case: str, section: Section, previous: dict[str, str]) -> tuple[str, list[SearchResult]]:
-    """한 섹션을 생성한다. (본문, 참고한 자료)를 돌려준다. 자료는 화면에 근거로 보여 주기 위해 함께 돌려준다."""
-    results = retrieve(case, section)
-    messages = build_messages(case, section.task, results, previous=previous, system=DRAFT_SYSTEM)
+def generate_section(
+    case: str, section: Section, previous: dict[str, str], claim: ClaimType | None = None
+) -> tuple[str, list[SearchResult]]:
+    """한 섹션을 생성한다. (본문, 참고한 자료)를 돌려준다. 자료는 화면에 근거로 보여 주기 위해 함께 돌려준다.
+
+    claim이 있으면 그 유형의 자료로 쓰고, 유형의 작성 규칙을 요청 뒤에 붙인다.
+    """
+    results = retrieve(case, section, claim)
+    task = with_rules(section.task, section.name, claim)
+    messages = build_messages(case, task, results, previous=previous, system=DRAFT_SYSTEM)
     return clean_section(chat(messages), section.name), results
 
 

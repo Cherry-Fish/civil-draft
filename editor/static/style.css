@@ -117,6 +117,11 @@ select { background: var(--field); border: 1px solid var(--border); border-radiu
 .section-text:focus { outline: none; border-color: var(--edit-focus); background: var(--edit-focus-bg); }
 .section-text[readonly] { color: var(--muted); }
 
+/* 생성 후 검증 경고 (문서 섹션 아래·수정안 안) */
+.section-warn { font-family: var(--ui-font); font-size: 9pt; line-height: 1.6; margin-top: 4px; padding: 4px 8px;
+                border-left: 3px solid var(--warn-border); color: var(--warn-text); background: var(--warn-bg); }
+.section-warn .warn-head { font-weight: bold; }
+
 /* 도우미 수정안 상자 */
 .proposal { border: 1px solid var(--accent); border-radius: 4px; padding: 8px 10px; margin-top: 6px; background: var(--proposal-bg); }
 .proposal-head { font-family: var(--ui-font); font-size: 9pt; color: var(--accent); margin-bottom: 4px; }
@@ -151,6 +156,10 @@ body.resizing { cursor: col-resize; user-select: none; }
 
 /* 대화 패널 */
 .chat-pane { display: flex; flex-direction: column; background: var(--panel); min-height: 0; min-width: 0; }
+.claim-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 8px 14px; border-bottom: 1px solid var(--border); }
+.claim-bar label { color: var(--muted); }
+.claim-reason { flex-basis: 100%; font-size: 12px; line-height: 1.5; }
+.claim-reason:empty { display: none; }
 .summary-box { border-bottom: 1px solid var(--border); padding: 8px 14px; }
 .summary-box summary { cursor: pointer; color: var(--muted); }
 .summary { white-space: pre-wrap; margin-top: 6px; line-height: 1.6; }

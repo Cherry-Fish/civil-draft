@@ -114,20 +114,35 @@ function setStatus(text) { $("save-status").textContent = text; }
 function ensureSection(name) {
   if (sectionEls[name]) return sectionEls[name];
   const text = el("textarea", { class: "section-text", rows: "1", placeholder: `(${name} — 비어 있음)` });
-  text.addEventListener("input", () => { autosize(text); scheduleSave(name); updateCount(); });
+  text.addEventListener("input", () => {
+    autosize(text);
+    scheduleSave(name);
+    updateCount();
+    // 직접 고치면 서버가 이 섹션의 검증 경고를 지운다(사용자가 확인하고 고쳤다고 본다). 화면에서도 바로 숨긴다.
+    if (sectionEls[name]) sectionEls[name].warn.hidden = true;
+  });
   // 상태 표시줄에 지금 편집 중인 섹션을 보여 주고, 되돌리기 단추가 쓸 칸을 기억한다.
   text.addEventListener("focus", () => {
     lastFocused = text;
     $("status-section").textContent = `편집 중: ${name}`;
   });
+  const warn = el("div", { class: "section-warn" });   // 생성 후 검증에서 걸린 곳
   const proposal = el("div", { class: "proposal" });
   const sources = el("details", { class: "sources" });
+  warn.hidden = true;
   proposal.hidden = true;
   sources.hidden = true;
   const wrap = el("div", { class: "section" },
-    el("div", { class: "section-head" }, el("span", { class: "name" }, name)), text, proposal, sources);
+    el("div", { class: "section-head" }, el("span", { class: "name" }, name)), text, warn, proposal, sources);
   $("sections").append(wrap);
-  return (sectionEls[name] = { wrap, text, proposal, sources });
+  return (sectionEls[name] = { wrap, text, warn, proposal, sources });
+}
+
+// 검증 경고: "⚠ 확인 필요" 아래에 줄마다 한 항목. 문서에 바로 붙여 두어 어디가 문제인지 보이게 한다.
+function renderWarnings(box, lines) {
+  box.hidden = !lines || !lines.length;
+  if (box.hidden) return;
+  box.replaceChildren(el("div", { class: "warn-head" }, "⚠ 확인이 필요한 곳"), ...lines.map((line) => el("div", {}, `· ${line}`)));
 }
 
 // 고친 뒤 0.8초 동안 더 고치지 않으면 저장한다(한 글자마다 서버에 보내지 않도록).
@@ -161,6 +176,7 @@ function renderSections(sections, force = false) {
     const typing = document.activeElement === els.text || saveTimers[sec.name];
     if ((force || !typing) && els.text.value !== sec.text) els.text.value = sec.text;
     autosize(els.text);
+    renderWarnings(els.warn, sec.warnings);
     renderProposal(els.proposal, sec);
     renderSectionSources(els.sources, sec.sources);
   }
@@ -183,8 +199,13 @@ function renderProposal(box, sec) {
   box.replaceChildren(
     el("div", { class: "proposal-head" }, "도우미 수정안 — 초록 줄: 더함, 빨간 줄: 지움"),
     body,
-    el("div", { class: "proposal-actions" }, accept, reject),
   );
+  if (sec.proposal_warnings && sec.proposal_warnings.length) {  // 수정안에 걸린 검증 경고
+    const warn = el("div", { class: "section-warn" });
+    renderWarnings(warn, sec.proposal_warnings);
+    box.append(warn);
+  }
+  box.append(el("div", { class: "proposal-actions" }, accept, reject));
 }
 
 async function decide(name, action) {
@@ -198,8 +219,9 @@ async function decide(name, action) {
 }
 
 function sourcesList(sources) {
+  // 점수가 없는 자료는 검색한 것이 아니라 청구 유형에 정해 둔 서식·조문이다(claims.py).
   return sources.map((s, i) => el("div", { class: "source" },
-    `[자료 ${i + 1}] ${s.label} (${s.score.toFixed(3)})`,
+    `[자료 ${i + 1}] ${s.label} (${s.score === null ? "유형 지정" : s.score.toFixed(3)})`,
     el("div", { class: "source-text" }, s.text)));
 }
 
@@ -240,16 +262,41 @@ function renderExamples(messageCount) {
   }
 }
 
+// --- 청구 유형 (claims.py) ----------------------------------------------------------------------
+// '자동'이면 초안을 만들 때 도우미가 사건 내용을 보고 고르고, 고른 유형을 '자동 (불법행위 손해배상)'처럼 보여 준다.
+// 사용자가 직접 고르면 그 뒤로는 도우미가 바꾸지 않는다. 이미 만든 문서는 '초안 다시 만들어 줘'라고 해야 바뀐다.
+function renderClaim(claim, types) {
+  const select = $("claim-type");
+  const auto = claim.key && !claim.by_user ? `자동 (${claim.name})` : "자동";
+  select.replaceChildren(
+    el("option", { value: "" }, auto),
+    ...types.map((t) => el("option", { value: t.key }, t.name)));
+  select.value = claim.by_user ? claim.key : "";
+  $("claim-reason").textContent = claim.key && !claim.by_user ? claim.reason : "";
+}
+
+async function changeClaim() {
+  const key = $("claim-type").value || null;
+  try {
+    const state = await api(`${API}/${sid}/claim_type`, { method: "PUT", body: JSON.stringify({ key }) });
+    render(state);
+  } catch (e) {
+    setStatus(`오류: ${e.message}`);
+  }
+}
+
 function render(state, force = false) {
   renderSections(state.sections, force);
   renderMessages(state.messages);
   renderExamples(state.messages.length);
+  renderClaim(state.claim, state.claim_types);
   $("summary").textContent = state.case_summary || "아직 없습니다.";
 }
 
 function setBusy(on) {
   busy = on;
   $("send").disabled = on;
+  $("claim-type").disabled = on;  // 초안을 만드는 도중에 유형이 바뀌면 섹션마다 유형이 달라질 수 있다.
   $("chat-input").readOnly = on;
   // 처리하는 동안 문서를 고치면 도우미의 결과와 엇갈릴 수 있어서 잠시 잠근다.
   for (const name of sectionNames) sectionEls[name].text.readOnly = on;
@@ -527,6 +574,7 @@ function setupSplitter() {
 async function start() {
   setupToolbar();
   setupSplitter();
+  $("claim-type").addEventListener("change", changeClaim);
   let state = null;
   sid = storeGet("sid");
   if (sid) {

@@ -3,6 +3,7 @@
 실행:  uv run python scripts/eval_01_retrieval.py
        uv run python scripts/eval_01_retrieval.py -v            (뽑은 법률 용어, 검색 결과까지 모두 보기)
        uv run python scripts/eval_01_retrieval.py --no-rewrite  (질의 변환을 끄고 채점 → 켠 것과 비교)
+       uv run python scripts/eval_01_retrieval.py --no-claim    (초안을 청구 유형 없이 채점 → 유형을 쓴 것과 비교)
 
 왜 필요한가?
 - 검색 방법을 바꿨을 때(질의 변환, 판례 추가 등) 좋아졌는지를 '감'이 아니라 숫자로 비교하기 위해서다.
@@ -22,6 +23,7 @@ import json
 from pathlib import Path
 
 from civil_draft.assistant import question_sources
+from civil_draft.claims import BY_KEY
 from civil_draft.complaint import SECTIONS, retrieve
 from civil_draft.rag import query as query_rewrite
 from civil_draft.rag.embedding import get_model
@@ -47,9 +49,10 @@ def fictional_count(results: list[SearchResult]) -> int:
 parser = argparse.ArgumentParser(description="검색 평가")
 parser.add_argument("-v", "--verbose", action="store_true", help="뽑은 법률 용어와 검색 결과까지 모두 보기")
 parser.add_argument("--no-rewrite", action="store_true", help="질의 변환을 끄고 채점")
+parser.add_argument("--no-claim", action="store_true", help="초안 섹션을 청구 유형 없이(모두 검색으로) 채점")
 args = parser.parse_args()
 query_rewrite.ENABLED = not args.no_rewrite
-print(f"질의 변환: {'켬' if query_rewrite.ENABLED else '끔'}\n")
+print(f"질의 변환: {'켬' if query_rewrite.ENABLED else '끔'} · 초안의 청구 유형: {'끔' if args.no_claim else '켬'}\n")
 
 data = json.loads(EVAL_FILE.read_text(encoding="utf-8"))
 get_model()
@@ -90,10 +93,13 @@ for item in data["questions"]:
 
 print("\n[초안 섹션]  complaint.retrieve()")
 for draft in data["drafts"]:
+    # 프로그램은 초안을 만들기 전에 청구 유형을 정한다(claims.py). 유형을 고르는 것은 eval_02에서 따로 채점하고,
+    # 여기서는 정답 유형(claim)을 준 뒤의 자료 모으기만 본다.
+    claim = None if args.no_claim else BY_KEY.get(draft.get("claim", ""))
     for section in SECTIONS:
         expect = draft["sections"].get(section.name)
         if expect:
-            report("초안", f"{draft['name']} / {section.name}", retrieve(draft["case"], section), expect,
+            report("초안", f"{draft['name']} / {section.name}", retrieve(draft["case"], section, claim), expect,
                    draft.get("note", ""), query_rewrite.legal_terms(draft["case"]))
 
 print()

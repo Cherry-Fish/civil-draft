@@ -21,7 +21,7 @@
   <!-- ?v=숫자: 브라우저가 예전에 저장해 둔 파일을 쓰지 않고 새로 받게 하는 표시.
        서버가 no-cache를 보내기 전에 저장된 옛 style.css 때문에 화면이 깨진 적이 있어(채팅창이 아래로 내려감) 붙였다.
        지금은 서버가 매번 최신인지 확인하게 하므로, 화면 파일을 크게 바꿨는데 안 바뀌어 보일 때만 숫자를 올린다. -->
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
   <!-- 서식 도구 모음 (한글 오피스의 위쪽 도구 줄) -->
@@ -76,6 +76,12 @@
          aria-label="문서와 대화 너비 조절" title="끌어서 너비 조절 · 두 번 누르면 기본 비율"></div>
 
     <aside class="chat-pane" aria-label="대화형 도우미">
+      <!-- 청구 유형(claims.py): 초안을 어떤 청구로 쓸지. '자동'이면 초안을 만들 때 도우미가 고른다. -->
+      <div class="claim-bar">
+        <label for="claim-type">청구 유형</label>
+        <select id="claim-type" title="자동: 초안을 만들 때 사건 내용을 보고 도우미가 고릅니다"></select>
+        <div id="claim-reason" class="claim-reason muted"></div>
+      </div>
       <details id="summary-box" class="summary-box">
         <summary>사건 정리</summary>
         <div id="summary" class="summary"></div>
@@ -92,6 +98,6 @@
   <!-- 인쇄할 때만 보이는 영역. 인쇄 직전에 app.js가 문서 글을 채운다. -->
   <div id="print-view"></div>
 
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>
