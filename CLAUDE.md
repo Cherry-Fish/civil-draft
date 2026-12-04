@@ -168,14 +168,19 @@
 
 ## 여러 PC에서 작업 (2026-12-03 결정: 맥북에서도 작업)
 
-- GitHub(`blue3974/civil-draft`)로 주고받는다. 시작 전에 `git pull`, 끝나면 커밋하고 `git push`. 올리지 않은 채로 두 PC에서 같은 파일을 고치지 않는다(충돌).
+- GitHub(`Cherry-Fish/civil-draft`, 비공개)로 주고받는다. 시작 전에 `git pull`, 끝나면 커밋하고 `git push`. 올리지 않은 채로 두 PC에서 같은 파일을 고치지 않는다(충돌).
+- **GitHub 계정 옮김 (2026-12-05 결정)**: 처음 쓴 `blue3974`는 임시로 만든 가계정이었다. 원래 계정 `Cherry-Fish`에 새 비공개 저장소를 만들어 커밋 기록 전체(14개)를 올렸다.
+  - 커밋 작성자: 앞으로는 `Cherry-Fish` / `105974366+Cherry-Fish@users.noreply.github.com`(GitHub 비공개용 주소: 실제 이메일을 기록에 남기지 않으면서 계정과 연결됨). 지난 커밋(`acvse`)은 그대로 둔다(기록을 다시 쓰면 커밋 번호가 모두 바뀜)
+  - 맥북: 원격 주소 변경, gh는 `Cherry-Fish`만 로그인(가계정은 로그아웃하고 토큰 취소), 키체인의 가계정 항목 삭제 — 완료
+  - 윈도우 PC에서 할 일(PowerShell): ① `git status`로 올리지 않은 커밋이 없는지 확인 ② `git remote set-url origin https://github.com/Cherry-Fish/civil-draft.git` ③ 자격 증명 관리자(Windows 자격 증명)에서 `git:https://github.com` 항목 삭제 → 다음 `git fetch` 때 브라우저 로그인 창에서 **원래 계정**으로 로그인(브라우저가 가계정으로 로그인되어 있으면 먼저 로그아웃) ④ `git config --global user.name "Cherry-Fish"`, `git config --global user.email "105974366+Cherry-Fish@users.noreply.github.com"` ⑤ `git fetch` 후 `git status`가 `main...origin/main`인지 확인
+  - 가계정의 옛 저장소(`blue3974/civil-draft`)는 윈도우 PC까지 옮긴 뒤 GitHub 웹에서 직접 지운다(가계정으로 로그인 → 저장소 Settings → Delete)
 - PC마다 따로 만드는 것(Git에 없음)
   - `.env`: `.env.example`을 복사해 키를 **손으로 입력**한다. Git이나 채팅으로 옮기지 않는다.
   - `.venv`: `uv sync`(Python 3.12도 uv가 받음)
   - 임베딩 모델 캐시: 처음 쓸 때 자동으로 내려받음(약 2.3GB)
   - `chroma_db/`: `scripts/rag_03_store.py`. `data/raw/`가 바뀐 것을 받았으면 다시 실행한다.
 - 맥북 조건: **Apple Silicon + macOS 14 이상**. `uv.lock`의 torch 2.15는 맥용 파일이 `macosx_14_0_arm64`뿐이라 인텔 맥에서는 설치되지 않는다.
-- 맥북 준비 순서: Homebrew → `brew install git gh uv` → `gh auth login` → `gh auth setup-git` → `gh repo clone blue3974/civil-draft` → `uv sync` → `.env` 작성 → `rag_03_store.py` → `llm_00_models.py`(학교 API 연결 확인) → `eval_01_retrieval.py`(34/34면 정상)
+- 맥북 준비 순서: Homebrew → `brew install git gh uv` → `gh auth login` → `gh auth setup-git` → `gh repo clone Cherry-Fish/civil-draft` → `uv sync` → `.env` 작성 → `rag_03_store.py` → `llm_00_models.py`(학교 API 연결 확인) → `eval_01_retrieval.py`(34/34면 정상)
 - 맥에서는 셸이 zsh다. 위 PowerShell 주의와 아래 '로컬 PC 환경 메모'는 Windows PC 기준이다.
 - 맥북 확인 (2026-12-03, M1 · RAM 8GB · macOS 15.4): 준비 순서를 끝까지 통과. `llm_00_models.py` 모델 3개, `eval_01_retrieval.py` **34/34 · 가상 판례 7회**(윈도우와 같음), `--no-rewrite`도 30/34 · 9회로 같음
   - **Cloudflare WARP를 켜 두면 학교 LLM API(`code.cu.ac.kr`)에 연결되지 않는다.** 학교 서버가 WARP 주소에서 온 접속을 응답 없이 버린다(다른 사이트는 됨). WARP를 끄자 바로 연결됐다.
@@ -208,9 +213,9 @@
 - [x] Visual C++ 재배포 패키지 설치 → torch 로드 확인 (CPU 전용, CUDA 없음)
   - 설치 직후 첫 import는 Windows Defender 검사 때문에 수 분이 걸릴 수 있다. 그 뒤로는 약 25초면 전부 불러온다.
 - [x] Git 설치 및 `git init` (`main` 브랜치). 첫 커밋 2026-12-02
-  - 전역 `user.name`/`user.email` 설정 완료. 커밋은 그대로 `git commit`으로 한다.
+  - 전역 `user.name`/`user.email` 설정 완료. 커밋은 그대로 `git commit`으로 한다. (2026-12-05부터 `Cherry-Fish`, 위 'GitHub 계정 옮김' 참고)
   - 설정 전에 만든 커밋들도 작성자를 새 설정으로 다시 썼다(원격에 올리기 전이라 가능했다).
-  - 원격 저장소: GitHub `blue3974/civil-draft`(비공개). HTTPS 주소 + Git 자격 증명 관리자(처음 한 번 브라우저 로그인). `git push`로 올린다.
+  - 원격 저장소: GitHub `Cherry-Fish/civil-draft`(비공개, 2026-12-05에 가계정 `blue3974`에서 옮김). HTTPS 주소 + Git 자격 증명 관리자(처음 한 번 브라우저 로그인). `git push`로 올린다.
     - 이 PC에는 SSH 키가 없다. SSH 주소(`git@github.com:…`)를 쓰려면 키를 만들어 GitHub에 등록해야 한다.
 - [ ] RAG 검색 실습: 문서 → 청킹 → 임베딩 → Chroma 저장 → 검색
   - [x] 가상 샘플 문서 5개 (`data/raw/`)
