@@ -133,7 +133,8 @@ civil-draft/
 │   ├── raw/                검색 대상 원본 (laws/ 법령, forms/ 서식, cases/ 판례)
 │   ├── eval/               평가 문항
 │   └── archive/            더 이상 검색하지 않는 옛 자료
-├── CLAUDE.md               설계 결정과 진행 기록 (자세한 개발 문서)
+├── docs/                   개발 기록(dev_log.md), 검수 결과
+├── CLAUDE.md               개발 규칙과 설계 결정
 └── .env.example            필요한 환경 변수 목록 (값 없음)
 ```
 
